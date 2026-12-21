@@ -1,0 +1,231 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ConnectionType {
+  USER
+  SYSTEM_USER
+}
+
+enum TokenHealthStatus {
+  HEALTHY
+  EXPIRING_SOON
+  EXPIRED
+  INVALID
+}
+
+enum LeadStatus {
+  RAW
+  QUALIFIED
+  DISQUALIFIED
+  CONVERTED
+}
+
+enum SyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+}
+
+enum WebhookSource {
+  META
+  ERP
+}
+
+enum WebhookLogStatus {
+  QUEUED
+  PROCESSED
+  REJECTED
+  FAILED
+}
+
+enum OutboxStatus {
+  PENDING
+  DISPATCHED
+  FAILED
+}
+
+model MetaConnection {
+  id                   String            @id @default(cuid())
+  connectionType       ConnectionType    @default(USER)
+  metaUserId           String
+  metaUserName         String?
+  encryptedAccessToken String
+  tokenType            String            @default("bearer")
+  scopes               String[]
+  expiresAt            DateTime?
+  lastHealthCheckAt    DateTime?
+  healthStatus         TokenHealthStatus @default(HEALTHY)
+  lastError            String?
+  isActive             Boolean           @default(true)
+  pages                MetaPage[]
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  @@unique([connectionType, metaUserId])
+  @@index([isActive, healthStatus])
+  @@map("meta_connections")
+}
+
+model MetaPage {
+  id                 String         @id @default(cuid())
+  pageId             String         @unique
+  pageName           String
+  category           String?
+  encryptedPageToken String
+  webhookSubscribed  Boolean        @default(false)
+  subscribedAt       DateTime?
+  connectionId       String
+  connection         MetaConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@index([connectionId])
+  @@map("meta_pages")
+}
+
+model MetaFormMapping {
+  id                  String   @id @default(cuid())
+  pageId              String
+  pageName            String?
+  formId              String   @unique
+  formName            String?
+  adAccountId         String?
+  campaignId          String?
+  campaignName        String?
+  adSetId             String?
+  adSetName           String?
+  fieldMapping        Json
+  defaultValues       Json     @default("{}")
+  erpEnabled          Boolean  @default(true)
+  erpEndpointOverride String?
+  capiDatasetId       String?
+  isActive            Boolean  @default(true)
+  connectionId        String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([pageId, isActive])
+  @@index([connectionId])
+  @@map("meta_form_mappings")
+}
+
+model WebhookLog {
+  id             String           @id @default(cuid())
+  source         WebhookSource
+  eventType      String
+  leadgenId      String?
+  pageId         String?
+  formId         String?
+  signatureValid Boolean
+  status         WebhookLogStatus @default(QUEUED)
+  httpStatus     Int              @default(200)
+  latencyMs      Int?
+  headers        Json?
+  rawPayload     Json
+  errorMessage   String?
+  receivedAt     DateTime         @default(now())
+
+  @@index([source, receivedAt(sort: Desc)])
+  @@index([leadgenId])
+  @@map("webhook_logs")
+}
+
+model Lead {
+  id               String      @id @default(cuid())
+  leadgenId        String      @unique
+  pageId           String?
+  formId           String?
+  adId             String?
+  adName           String?
+  adSetId          String?
+  adSetName        String?
+  campaignId       String?
+  campaignName     String?
+  name             String?
+  email            String?
+  phone            String?
+  phone10Digit     String?
+  city             String?
+  source           String      @default("Meta Lead Ad")
+  customFields     Json?
+  rawFieldData     Json
+  metaCreatedTime  DateTime?
+  status           LeadStatus  @default(RAW)
+  erpLeadId        String?
+  erpSyncStatus    SyncStatus  @default(PENDING)
+  erpInDlq         Boolean     @default(false)
+  erpSyncAttempts  Int         @default(0)
+  erpLastError     String?
+  erpSyncedAt      DateTime?
+  capiSyncStatus   SyncStatus  @default(PENDING)
+  capiInDlq        Boolean     @default(false)
+  capiSyncAttempts Int         @default(0)
+  capiLastError    String?
+  capiSyncedAt     DateTime?
+  capiEventsSent   Int         @default(0)
+  conversionValue  Float?
+  currency         String?     @default("INR")
+  connectionId     String?
+  events           LeadEvent[]
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([connectionId, createdAt(sort: Desc)])
+  @@index([erpSyncStatus, erpInDlq])
+  @@index([capiSyncStatus, capiInDlq])
+  @@index([campaignId])
+  @@index([formId])
+  @@index([email])
+  @@index([phone10Digit])
+  @@map("leads")
+}
+
+model LeadEvent {
+  id           String   @id @default(cuid())
+  leadId       String
+  lead         Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  eventType    String
+  source       String
+  payload      Json?
+  errorMessage String?
+  createdAt    DateTime @default(now())
+
+  @@index([leadId, createdAt(sort: Desc)])
+  @@map("lead_events")
+}
+
+model OutboxEvent {
+  id           String       @id @default(cuid())
+  aggregateId  String
+  eventType    String
+  payload      Json
+  status       OutboxStatus @default(PENDING)
+  attempts     Int          @default(0)
+  dispatchedAt DateTime?
+  lastError    String?
+  createdAt    DateTime     @default(now())
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model MetaRateLimitLog {
+  id           String   @id @default(cuid())
+  endpoint     String
+  callCount    Int      @default(0)
+  totalCputime Int      @default(0)
+  totalTime    Int      @default(0)
+  rawHeader    Json
+  recordedAt   DateTime @default(now())
+
+  @@index([recordedAt(sort: Desc)])
+  @@map("meta_rate_limit_logs")
+}

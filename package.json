@@ -1,0 +1,46 @@
+{
+  "name": "meta-ads-leads-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "worker": "tsx --env-file-if-exists=.env src/workers/index.ts",
+    "reconcile": "tsx --env-file-if-exists=.env src/scripts/reconcile-leads.ts",
+    "db:generate": "prisma generate",
+    "db:push": "tsx --env-file-if-exists=.env src/scripts/db-push.ts",
+    "db:push:prisma": "prisma db push",
+    "db:migrate": "prisma migrate dev",
+    "db:studio": "prisma studio"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^6.4.1",
+    "bullmq": "^5.41.0",
+    "clsx": "^2.1.1",
+    "ioredis": "^5.5.0",
+    "libphonenumber-js": "^1.12.3",
+    "lucide-react": "^0.475.0",
+    "next": "^15.2.3",
+    "pg": "^8.23.1",
+    "pino": "^9.6.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwind-merge": "^3.0.2",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.0.14",
+    "@types/node": "^22.13.10",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "prisma": "^6.4.1",
+    "tailwindcss": "^4.0.14",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

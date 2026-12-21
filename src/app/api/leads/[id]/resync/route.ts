@@ -1,0 +1,92 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/db";
+import { enqueueCapiSync, enqueueErpSync } from "@/lib/queues";
+import { pingRedisOnce } from "@/lib/redis";
+import { deliverCapiEventForLead } from "@/lib/capi-sync";
+
+const resyncSchema = z.object({
+  target: z.enum(["ERP", "CAPI", "BOTH"]).default("BOTH"),
+});
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  const body = await request.json().catch(() => ({}));
+  const parsed = resyncSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const lead = await prisma.lead.findUnique({ where: { id } });
+  if (!lead) {
+    return NextResponse.json({ error: "Lead not found" }, { status: 404 });
+  }
+
+  const { target } = parsed.data;
+  const queued: string[] = [];
+  const errors: string[] = [];
+  const redisUp = await pingRedisOnce();
+
+  if (target === "ERP" || target === "BOTH") {
+    await prisma.lead.update({
+      where: { id: lead.id },
+      data: { erpSyncStatus: "PENDING", erpInDlq: false, erpLastError: null },
+    });
+    if (redisUp) {
+      await enqueueErpSync({
+        leadId: lead.id,
+        leadgenId: lead.leadgenId,
+        isManualRetry: true,
+      });
+      queued.push("ERP");
+    } else {
+      errors.push("ERP queue skipped: Redis is offline.");
+    }
+  }
+
+  if (
+    (target === "CAPI" || target === "BOTH") &&
+    (lead.status === "QUALIFIED" || lead.status === "CONVERTED")
+  ) {
+    await prisma.lead.update({
+      where: { id: lead.id },
+      data: { capiSyncStatus: "PENDING", capiInDlq: false, capiLastError: null },
+    });
+    if (redisUp) {
+      await enqueueCapiSync({
+        leadId: lead.id,
+        leadgenId: lead.leadgenId,
+        status: lead.status,
+        isManualRetry: true,
+      });
+      queued.push("CAPI");
+    } else {
+      try {
+        const res = await deliverCapiEventForLead({
+          leadId: lead.id,
+          leadgenId: lead.leadgenId,
+          status: lead.status,
+          source: "DASHBOARD",
+        });
+        if (res.synced) queued.push("CAPI (direct)");
+        if (res.error) errors.push(res.error);
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : "Direct CAPI failed");
+      }
+    }
+  }
+
+  await prisma.leadEvent.create({
+    data: {
+      leadId: lead.id,
+      eventType: "MANUAL_RESYNC",
+      source: "DASHBOARD",
+      payload: { target, queued, errors },
+    },
+  });
+
+  return NextResponse.json({ ok: errors.length === 0, queued, errors });
+}
