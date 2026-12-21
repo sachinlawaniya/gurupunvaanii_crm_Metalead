@@ -113,13 +113,21 @@ export default function FormMappingPage() {
 
     try {
       const res = await fetch(`/api/form-mappings?sync=${syncFromMeta ? "true" : "false"}`);
-      const json = (await res.json()) as {
+      const text = await res.text();
+      let json: {
         mappings?: FormMappingRow[];
         syncedCount?: number;
         newFormsCount?: number;
         syncWarning?: string | null;
         error?: string;
-      };
+      } = {};
+      try {
+        json = text ? (JSON.parse(text) as typeof json) : {};
+      } catch {
+        throw new Error(
+          `Server error (${res.status}). Agar local dev server chal raha hai toh Ctrl+C karke npm run dev restart karein.`
+        );
+      }
 
       if (!res.ok) {
         setBanner({ type: "warn", text: json.error ?? "Failed to load form mappings." });

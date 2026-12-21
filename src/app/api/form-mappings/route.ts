@@ -143,152 +143,157 @@ async function fetchMetaFormsForPages(
 }
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const shouldSync = searchParams.get("sync") !== "false";
-  const sessionConnectionId = await getSessionConnectionId();
+  try {
+    const { searchParams } = new URL(request.url);
+    const shouldSync = searchParams.get("sync") !== "false";
+    const sessionConnectionId = await getSessionConnectionId();
 
-  let syncWarning: string | null = null;
-  let syncedCount = 0;
-  let newFormsCount = 0;
+    let syncWarning: string | null = null;
+    let syncedCount = 0;
+    let newFormsCount = 0;
 
-  if (shouldSync) {
-    try {
-      const { token: userToken, connectionId } = await getActiveMetaUserToken(sessionConnectionId);
-      let pages = await prisma.metaPage.findMany({
-        where: { connectionId },
-        select: { pageId: true, pageName: true },
-      });
-
-      if (pages.length === 0) {
-        const accountsRes = await metaGraphFetch<{
-          data?: Array<{ id: string; name: string }>;
-        }>("/me/accounts", {
-          accessToken: userToken,
-          params: { fields: "id,name", limit: 50 },
-          endpointLabel: "/me/accounts",
+    if (shouldSync) {
+      try {
+        const { token: userToken, connectionId } = await getActiveMetaUserToken(sessionConnectionId);
+        let pages = await prisma.metaPage.findMany({
+          where: { connectionId },
+          select: { pageId: true, pageName: true },
         });
-        pages = (accountsRes.data ?? []).map((p) => ({ pageId: p.id, pageName: p.name }));
-      }
 
-      if (pages.length > 0) {
-        const remoteForms = await fetchMetaFormsForPages(pages, userToken);
-        syncedCount = remoteForms.length;
+        if (pages.length === 0) {
+          const accountsRes = await metaGraphFetch<{
+            data?: Array<{ id: string; name: string }>;
+          }>("/me/accounts", {
+            accessToken: userToken,
+            params: { fields: "id,name", limit: 50 },
+            endpointLabel: "/me/accounts",
+          });
+          pages = (accountsRes.data ?? []).map((p) => ({ pageId: p.id, pageName: p.name }));
+        }
 
-        const existingRows = await prisma.metaFormMapping.findMany({
-          where: { formId: { in: remoteForms.map((r) => r.form.id) } },
-          select: {
-            id: true,
-            formId: true,
-            formName: true,
-            formCreatedTime: true,
-            pageName: true,
-          },
-        });
-        const existingByFormId = new Map(existingRows.map((r) => [r.formId, r]));
+        if (pages.length > 0) {
+          const remoteForms = await fetchMetaFormsForPages(pages, userToken);
+          syncedCount = remoteForms.length;
 
-        const toCreate: Array<{
-          pageId: string;
-          pageName: string;
-          formId: string;
-          formName: string;
-          formCreatedTime: Date | null;
-          fieldMapping: object;
-          defaultValues: object;
-          erpEnabled: boolean;
-          connectionId: string;
-        }> = [];
+          const existingRows = await prisma.metaFormMapping.findMany({
+            where: { formId: { in: remoteForms.map((r) => r.form.id) } },
+            select: {
+              id: true,
+              formId: true,
+              formName: true,
+              formCreatedTime: true,
+              pageName: true,
+            },
+          });
+          const existingByFormId = new Map(existingRows.map((r) => [r.formId, r]));
 
-        const toUpdate: Array<{
-          id: string;
-          formName: string;
-          formCreatedTime: Date | null;
-          pageName: string;
-        }> = [];
+          const toCreate: Array<{
+            pageId: string;
+            pageName: string;
+            formId: string;
+            formName: string;
+            formCreatedTime: Date | null;
+            fieldMapping: object;
+            defaultValues: object;
+            erpEnabled: boolean;
+            connectionId: string;
+          }> = [];
 
-        for (const item of remoteForms) {
-          const parsedCreated = item.form.created_time
-            ? new Date(item.form.created_time)
-            : null;
-          const validCreated =
-            parsedCreated && !Number.isNaN(parsedCreated.getTime()) ? parsedCreated : null;
+          const toUpdate: Array<{
+            id: string;
+            formName: string;
+            formCreatedTime: Date | null;
+            pageName: string;
+          }> = [];
 
-          const existing = existingByFormId.get(item.form.id);
-          if (!existing) {
-            toCreate.push({
-              pageId: item.pageId,
-              pageName: item.pageName,
-              formId: item.form.id,
-              formName: item.form.name,
-              formCreatedTime: validCreated,
-              fieldMapping: {
-                name: "full_name",
-                email: "email",
-                phone: "phone_number",
-                city: "city",
-              },
-              defaultValues: {
-                source: "Meta Lead Ad",
-              },
-              erpEnabled: true,
-              connectionId,
+          for (const item of remoteForms) {
+            const parsedCreated = item.form.created_time
+              ? new Date(item.form.created_time)
+              : null;
+            const validCreated =
+              parsedCreated && !Number.isNaN(parsedCreated.getTime()) ? parsedCreated : null;
+
+            const existing = existingByFormId.get(item.form.id);
+            if (!existing) {
+              toCreate.push({
+                pageId: item.pageId,
+                pageName: item.pageName,
+                formId: item.form.id,
+                formName: item.form.name,
+                formCreatedTime: validCreated,
+                fieldMapping: {
+                  name: "full_name",
+                  email: "email",
+                  phone: "phone_number",
+                  city: "city",
+                },
+                defaultValues: {
+                  source: "Meta Lead Ad",
+                },
+                erpEnabled: true,
+                connectionId,
+              });
+            } else if (
+              existing.formName !== item.form.name ||
+              existing.pageName !== item.pageName ||
+              (validCreated &&
+                existing.formCreatedTime?.getTime() !== validCreated.getTime())
+            ) {
+              toUpdate.push({
+                id: existing.id,
+                formName: item.form.name,
+                formCreatedTime: validCreated ?? existing.formCreatedTime,
+                pageName: item.pageName,
+              });
+            }
+          }
+
+          if (toCreate.length > 0) {
+            await prisma.metaFormMapping.createMany({
+              data: toCreate,
+              skipDuplicates: true,
             });
-          } else if (
-            existing.formName !== item.form.name ||
-            existing.pageName !== item.pageName ||
-            (validCreated &&
-              existing.formCreatedTime?.getTime() !== validCreated.getTime())
-          ) {
-            toUpdate.push({
-              id: existing.id,
-              formName: item.form.name,
-              formCreatedTime: validCreated ?? existing.formCreatedTime,
-              pageName: item.pageName,
+            newFormsCount = toCreate.length;
+          }
+
+          for (const upd of toUpdate) {
+            await prisma.metaFormMapping.update({
+              where: { id: upd.id },
+              data: {
+                formName: upd.formName,
+                formCreatedTime: upd.formCreatedTime,
+                pageName: upd.pageName,
+              },
             });
           }
         }
-
-        if (toCreate.length > 0) {
-          await prisma.metaFormMapping.createMany({
-            data: toCreate,
-            skipDuplicates: true,
-          });
-          newFormsCount = toCreate.length;
-        }
-
-        for (const upd of toUpdate) {
-          await prisma.metaFormMapping.update({
-            where: { id: upd.id },
-            data: {
-              formName: upd.formName,
-              formCreatedTime: upd.formCreatedTime,
-              pageName: upd.pageName,
-            },
-          });
-        }
+      } catch (err) {
+        syncWarning =
+          err instanceof Error ? err.message : "Could not auto-sync forms from Meta";
       }
-    } catch (err) {
-      syncWarning =
-        err instanceof Error ? err.message : "Could not auto-sync forms from Meta";
     }
+
+    const mappings = await prisma.metaFormMapping.findMany({
+      where: {
+        isActive: true,
+        ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
+      },
+      orderBy: [
+        { formCreatedTime: { sort: "desc", nulls: "last" } },
+        { createdAt: "desc" },
+      ],
+    });
+
+    return NextResponse.json({
+      mappings,
+      syncedCount,
+      newFormsCount,
+      syncWarning,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to load form mappings";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
-
-  const mappings = await prisma.metaFormMapping.findMany({
-    where: {
-      isActive: true,
-      ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
-    },
-    orderBy: [
-      { formCreatedTime: { sort: "desc", nulls: "last" } },
-      { createdAt: "desc" },
-    ],
-  });
-
-  return NextResponse.json({
-    mappings,
-    syncedCount,
-    newFormsCount,
-    syncWarning,
-  });
 }
 
 export async function POST(request: NextRequest) {
