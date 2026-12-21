@@ -6,11 +6,19 @@ import {
   CheckCircle2,
   Clock,
   FileSpreadsheet,
+  FolderPlus,
+  Plus,
   RefreshCw,
   Save,
   Search,
   Sparkles,
+  X,
 } from "lucide-react";
+
+interface ErpProjectItem {
+  id: string;
+  name: string;
+}
 
 interface FormMappingRow {
   id: string;
@@ -92,6 +100,11 @@ export default function FormMappingPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "MAPPED">("ALL");
   const [banner, setBanner] = useState<{ type: "info" | "warn"; text: string } | null>(null);
+  const [projects, setProjects] = useState<ErpProjectItem[]>([]);
+  const [showManageProjects, setShowManageProjects] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [addingProject, setAddingProject] = useState(false);
+  const [pendingProjectRowId, setPendingProjectRowId] = useState<string | null>(null);
 
   const hydrateDrafts = (list: FormMappingRow[]) => {
     const next: Record<string, DraftValues> = {};
@@ -163,9 +176,74 @@ export default function FormMappingPage() {
     }
   }, []);
 
+  const loadProjects = useCallback(async () => {
+    try {
+      const res = await fetch("/api/erp-projects");
+      if (!res.ok) return;
+      const json = (await res.json()) as { projects?: ErpProjectItem[] };
+      setProjects(json.projects ?? []);
+    } catch {
+      // Fallback handled by projectSuggestions merge
+    }
+  }, []);
+
   useEffect(() => {
+    void loadProjects();
     void loadForms(true);
-  }, [loadForms]);
+  }, [loadForms, loadProjects]);
+
+  const handleAddProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newProjectName.trim();
+    if (!trimmed) return;
+    setAddingProject(true);
+    try {
+      const res = await fetch("/api/erp-projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      const json = (await res.json()) as { project?: ErpProjectItem; error?: string };
+      if (!res.ok || !json.project) {
+        throw new Error(json.error ?? "Failed to add project");
+      }
+      const created = json.project;
+      setProjects((prev) =>
+        prev.some((p) => p.name === created.name)
+          ? prev
+          : [...prev, created].sort((a, b) => a.name.localeCompare(b.name))
+      );
+      if (pendingProjectRowId) {
+        updateDraft(pendingProjectRowId, { projectName: created.name });
+        setPendingProjectRowId(null);
+      }
+      setNewProjectName("");
+      setBanner({
+        type: "info",
+        text: `Project "${created.name}" dropdown mein add ho gaya hai!`,
+      });
+    } catch (err) {
+      setBanner({
+        type: "warn",
+        text: err instanceof Error ? err.message : "Failed to add project",
+      });
+    } finally {
+      setAddingProject(false);
+    }
+  };
+
+  const handleDeleteProject = async (proj: ErpProjectItem) => {
+    try {
+      const res = await fetch(`/api/erp-projects?id=${encodeURIComponent(proj.id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setProjects((prev) => prev.filter((p) => p.id !== proj.id));
+      }
+    } catch {
+      // Ignore transient delete errors
+    }
+  };
 
   const updateDraft = (formId: string, patch: Partial<DraftValues>) => {
     setDrafts((prev) => ({
@@ -258,12 +336,14 @@ export default function FormMappingPage() {
   }, [rows]);
 
   const projectSuggestions = useMemo(() => {
-    const set = new Set<string>(KNOWN_PROJECTS);
+    const set = new Set<string>(
+      projects.length > 0 ? projects.map((p) => p.name) : KNOWN_PROJECTS
+    );
     for (const r of rows) {
       if (r.projectName?.trim()) set.add(r.projectName.trim());
     }
-    return Array.from(set);
-  }, [rows]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [projects, rows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -314,16 +394,90 @@ export default function FormMappingPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={syncing}
-          onClick={() => void loadForms(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#B8660C] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-          {syncing ? "Syncing Meta Forms..." : "Sync Meta Forms Now"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowManageProjects((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD6CA] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F3F0E8]"
+          >
+            <FolderPlus className="h-3.5 w-3.5 text-[#D97D16]" />
+            + Add / Manage Projects ({projectSuggestions.length})
+          </button>
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={() => void loadForms(true)}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#B8660C] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+            {syncing ? "Syncing Meta Forms..." : "Sync Meta Forms Now"}
+          </button>
+        </div>
       </div>
+
+      {showManageProjects && (
+        <div className="rounded-xl border border-[#F0CFA3] bg-[#FFFDF8] p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-[#2E3133]">
+                Project Dropdown List Manager
+              </div>
+              <div className="text-[11px] text-[#666A6E]">
+                Naya project add karein — ye turant sabhi rows ke Project Name dropdown mein dikhne lagega.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowManageProjects(false);
+                setPendingProjectRowId(null);
+              }}
+              className="rounded p-1 text-[#666A6E] hover:bg-[#EFECE4]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <form onSubmit={(e) => void handleAddProject(e)} className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              placeholder="Naya Project Name likhein (e.g. Guru Punvaanii Enclave)..."
+              className="min-w-[260px] flex-1 rounded-lg border border-[#DCD6CA] bg-white px-3 py-2 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={addingProject || !newProjectName.trim()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {addingProject ? "Adding..." : "Add to Dropdown"}
+            </button>
+          </form>
+
+          {projects.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {projects.map((p) => (
+                <span
+                  key={p.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E0D5] bg-white px-3 py-1 text-xs font-medium text-[#2E3133]"
+                >
+                  {p.name}
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteProject(p)}
+                    title={`Remove ${p.name}`}
+                    className="rounded-full p-0.5 text-[#787D82] hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {banner && (
         <div
@@ -505,16 +659,26 @@ export default function FormMappingPage() {
                       </td>
 
                       <td className="px-3 py-3 align-top">
-                        <input
-                          type="text"
-                          list="erp-project-suggestions"
+                        <select
                           value={draft.projectName}
-                          onChange={(e) =>
-                            updateDraft(row.formId, { projectName: e.target.value })
-                          }
-                          placeholder="e.g. Guru Punvaanii EKA"
+                          onChange={(e) => {
+                            if (e.target.value === "__ADD_NEW__") {
+                              setPendingProjectRowId(row.formId);
+                              setShowManageProjects(true);
+                              return;
+                            }
+                            updateDraft(row.formId, { projectName: e.target.value });
+                          }}
                           className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
-                        />
+                        >
+                          <option value="">Select Project...</option>
+                          {projectSuggestions.map((proj) => (
+                            <option key={proj} value={proj}>
+                              {proj}
+                            </option>
+                          ))}
+                          <option value="__ADD_NEW__">+ Add New Project...</option>
+                        </select>
                       </td>
 
                       <td className="px-3 py-3 align-top">

@@ -122,6 +122,15 @@ model MetaFormMapping {
   @@map("meta_form_mappings")
 }
 
+model ErpProject {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@map("erp_projects")
+}
+
 model WebhookLog {
   id             String           @id @default(cuid())
   source         WebhookSource
