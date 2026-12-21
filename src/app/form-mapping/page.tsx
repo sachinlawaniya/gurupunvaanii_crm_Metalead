@@ -1,0 +1,593 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  FileSpreadsheet,
+  RefreshCw,
+  Save,
+  Search,
+  Sparkles,
+} from "lucide-react";
+
+interface FormMappingRow {
+  id: string;
+  pageId: string;
+  pageName: string | null;
+  formId: string;
+  formName: string | null;
+  formCreatedTime: string | null;
+  projectName: string | null;
+  erpSource: string | null;
+  erpSourceName: string | null;
+  erpSourceDescription: string | null;
+  erpEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DraftValues {
+  projectName: string;
+  erpSource: string;
+  erpSourceName: string;
+  erpSourceDescription: string;
+  erpEnabled: boolean;
+}
+
+const KNOWN_PROJECTS = [
+  "Guru Punvaanii EKA",
+  "Guru Punvaanii Eureka",
+  "Guru Punvaanii Elegance",
+  "Guru Punvaanii Ernika",
+  "Guru Punvaanii Exotica",
+  "Guru Punvaanii Elanza",
+];
+
+const KNOWN_SOURCES = ["Digital Marketing", "Facebook Lead Ads", "Meta Lead Ad"];
+
+function suggestMappingFromForm(formName: string | null): Partial<DraftValues> {
+  const name = (formName ?? "").trim();
+  const upper = name.toUpperCase();
+
+  let projectName = "";
+  if (upper.includes("EKA")) projectName = "Guru Punvaanii EKA";
+  else if (upper.includes("EUREKA")) projectName = "Guru Punvaanii Eureka";
+  else if (upper.includes("ELEGANCE")) projectName = "Guru Punvaanii Elegance";
+  else if (upper.includes("ERNIKA")) projectName = "Guru Punvaanii Ernika";
+  else if (upper.includes("EXOTICA")) projectName = "Guru Punvaanii Exotica";
+  else if (upper.includes("ELANZA")) projectName = "Guru Punvaanii Elanza";
+
+  const cleanedSlug = name
+    .replace(/\s*\|\s*/g, "_")
+    .replace(/\s*\/\s*/g, "_")
+    .replace(/[^a-zA-Z0-9_]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "");
+
+  return {
+    projectName,
+    erpSource: "Digital Marketing",
+    erpSourceName: cleanedSlug ? `Meta_${cleanedSlug}` : "",
+    erpSourceDescription: name ? `${name}@F@FACEBOOK` : "",
+  };
+}
+
+function isRowMapped(row: FormMappingRow): boolean {
+  return Boolean(
+    row.projectName?.trim() &&
+      row.erpSource?.trim() &&
+      row.erpSourceName?.trim()
+  );
+}
+
+export default function FormMappingPage() {
+  const [rows, setRows] = useState<FormMappingRow[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, DraftValues>>({});
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [savedFlashId, setSavedFlashId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "MAPPED">("ALL");
+  const [banner, setBanner] = useState<{ type: "info" | "warn"; text: string } | null>(null);
+
+  const hydrateDrafts = (list: FormMappingRow[]) => {
+    const next: Record<string, DraftValues> = {};
+    for (const r of list) {
+      next[r.formId] = {
+        projectName: r.projectName ?? "",
+        erpSource: r.erpSource ?? "Digital Marketing",
+        erpSourceName: r.erpSourceName ?? "",
+        erpSourceDescription: r.erpSourceDescription ?? "",
+        erpEnabled: r.erpEnabled,
+      };
+    }
+    setDrafts(next);
+  };
+
+  const loadForms = useCallback(async (syncFromMeta: boolean) => {
+    if (syncFromMeta) setSyncing(true);
+    else setLoading(true);
+
+    try {
+      const res = await fetch(`/api/form-mappings?sync=${syncFromMeta ? "true" : "false"}`);
+      const json = (await res.json()) as {
+        mappings?: FormMappingRow[];
+        syncedCount?: number;
+        newFormsCount?: number;
+        syncWarning?: string | null;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setBanner({ type: "warn", text: json.error ?? "Failed to load form mappings." });
+        return;
+      }
+
+      const list = json.mappings ?? [];
+      setRows(list);
+      hydrateDrafts(list);
+
+      if (json.syncWarning) {
+        setBanner({
+          type: "warn",
+          text: `Saved forms loaded, lekin Meta auto-sync warning: ${json.syncWarning}`,
+        });
+      } else if (syncFromMeta) {
+        setBanner({
+          type: "info",
+          text:
+            (json.newFormsCount ?? 0) > 0
+              ? `Meta se ${json.syncedCount ?? 0} forms sync hue — ${json.newFormsCount} naye form(s) top par add kiye gaye hain!`
+              : `Meta se ${json.syncedCount ?? 0} forms auto-sync ho gaye (latest top par).`,
+        });
+      }
+    } catch (err) {
+      setBanner({
+        type: "warn",
+        text: err instanceof Error ? err.message : "Failed to load form mappings",
+      });
+    } finally {
+      setLoading(false);
+      setSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadForms(true);
+  }, [loadForms]);
+
+  const updateDraft = (formId: string, patch: Partial<DraftValues>) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [formId]: {
+        ...(prev[formId] ?? {
+          projectName: "",
+          erpSource: "Digital Marketing",
+          erpSourceName: "",
+          erpSourceDescription: "",
+          erpEnabled: true,
+        }),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleAutoFill = (row: FormMappingRow) => {
+    const suggested = suggestMappingFromForm(row.formName);
+    const current = drafts[row.formId];
+    updateDraft(row.formId, {
+      projectName: current?.projectName || suggested.projectName || "",
+      erpSource: current?.erpSource || suggested.erpSource || "Digital Marketing",
+      erpSourceName: current?.erpSourceName || suggested.erpSourceName || "",
+      erpSourceDescription:
+        current?.erpSourceDescription || suggested.erpSourceDescription || "",
+    });
+  };
+
+  const handleSaveRow = async (row: FormMappingRow) => {
+    const draft = drafts[row.formId];
+    if (!draft) return;
+
+    if (!draft.projectName.trim() || !draft.erpSource.trim() || !draft.erpSourceName.trim()) {
+      setBanner({
+        type: "warn",
+        text: `"${row.formName ?? row.formId}" save karne ke liye Project Name, ERP Source, aur ERP Source Name teeno bharna zaroori hai.`,
+      });
+      return;
+    }
+
+    setSavingId(row.formId);
+    try {
+      const res = await fetch("/api/form-mappings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          formId: row.formId,
+          pageId: row.pageId,
+          pageName: row.pageName,
+          formName: row.formName,
+          formCreatedTime: row.formCreatedTime,
+          projectName: draft.projectName.trim(),
+          erpSource: draft.erpSource.trim(),
+          erpSourceName: draft.erpSourceName.trim(),
+          erpSourceDescription: draft.erpSourceDescription.trim(),
+          erpEnabled: draft.erpEnabled,
+        }),
+      });
+      const json = (await res.json()) as { mapping?: FormMappingRow; error?: string };
+      if (!res.ok || !json.mapping) {
+        throw new Error(json.error ?? "Save failed");
+      }
+
+      const saved = json.mapping;
+      setRows((prev) => prev.map((r) => (r.formId === saved.formId ? saved : r)));
+      setSavedFlashId(row.formId);
+      setTimeout(() => setSavedFlashId((curr) => (curr === row.formId ? null : curr)), 2500);
+      setBanner({
+        type: "info",
+        text: `Saved ERP mapping for "${saved.formName ?? saved.formId}" (${saved.projectName} → ${saved.erpSourceName}).`,
+      });
+    } catch (err) {
+      setBanner({
+        type: "warn",
+        text: err instanceof Error ? err.message : "Failed to save row",
+      });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const stats = useMemo(() => {
+    const mapped = rows.filter(isRowMapped).length;
+    return {
+      total: rows.length,
+      mapped,
+      pending: rows.length - mapped,
+    };
+  }, [rows]);
+
+  const projectSuggestions = useMemo(() => {
+    const set = new Set<string>(KNOWN_PROJECTS);
+    for (const r of rows) {
+      if (r.projectName?.trim()) set.add(r.projectName.trim());
+    }
+    return Array.from(set);
+  }, [rows]);
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      const mapped = isRowMapped(r);
+      if (statusFilter === "MAPPED" && !mapped) return false;
+      if (statusFilter === "PENDING" && mapped) return false;
+      if (!q) return true;
+      return (
+        (r.formName ?? "").toLowerCase().includes(q) ||
+        r.formId.toLowerCase().includes(q) ||
+        (r.projectName ?? "").toLowerCase().includes(q) ||
+        (r.erpSource ?? "").toLowerCase().includes(q) ||
+        (r.erpSourceName ?? "").toLowerCase().includes(q) ||
+        (r.erpSourceDescription ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [rows, search, statusFilter]);
+
+  return (
+    <div className="space-y-6">
+      <datalist id="erp-project-suggestions">
+        {projectSuggestions.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+      <datalist id="erp-source-suggestions">
+        {KNOWN_SOURCES.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
+
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <FileSpreadsheet className="h-5 w-5 text-[#D97D16]" />
+            <h1 className="text-2xl font-semibold tracking-tight text-[#2E3133]">
+              Form Mapping (Meta → ERP)
+            </h1>
+          </div>
+          <p className="mt-1 text-sm text-[#666A6E]">
+            Meta ke saare Lead Forms auto-sync hokar latest-first order mein dikhte hain. Har form ka exact{" "}
+            <strong className="text-[#2E3133]">Project Name</strong>,{" "}
+            <strong className="text-[#2E3133]">ERP Source</strong>,{" "}
+            <strong className="text-[#2E3133]">ERP Source Name</strong> aur{" "}
+            <strong className="text-[#2E3133]">ERP Source Description</strong> map karein.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={syncing}
+          onClick={() => void loadForms(true)}
+          className="inline-flex items-center gap-2 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#B8660C] disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+          {syncing ? "Syncing Meta Forms..." : "Sync Meta Forms Now"}
+        </button>
+      </div>
+
+      {banner && (
+        <div
+          className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium ${
+            banner.type === "warn"
+              ? "border-rose-200 bg-rose-50 text-rose-700"
+              : "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+          }`}
+        >
+          {banner.type === "warn" ? (
+            <AlertCircle className="h-4 w-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          )}
+          <span>{banner.text}</span>
+        </div>
+      )}
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => setStatusFilter("ALL")}
+          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+            statusFilter === "ALL"
+              ? "border-[#D97D16] bg-[#FFF5E8]"
+              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+          }`}
+        >
+          <div className="text-xs font-medium text-[#666A6E]">Total Meta Forms</div>
+          <div className="mt-1 text-2xl font-bold text-[#2E3133]">{stats.total}</div>
+          <div className="mt-1 text-xs text-[#787D82]">Latest Meta forms top par</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === "MAPPED" ? "ALL" : "MAPPED")}
+          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+            statusFilter === "MAPPED"
+              ? "border-emerald-500 bg-emerald-50"
+              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+          }`}
+        >
+          <div className="text-xs font-medium text-emerald-700">ERP Mapped</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-700">{stats.mapped}</div>
+          <div className="mt-1 text-xs text-[#787D82]">Ready for ERP lead insert</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === "PENDING" ? "ALL" : "PENDING")}
+          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+            statusFilter === "PENDING"
+              ? "border-[#D97D16] bg-[#FFF5E8]"
+              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+          }`}
+        >
+          <div className="text-xs font-medium text-[#B8660C]">Pending ERP Mapping</div>
+          <div className="mt-1 text-2xl font-bold text-[#D97D16]">{stats.pending}</div>
+          <div className="mt-1 text-xs text-[#787D82]">Click to filter unmapped forms</div>
+        </button>
+      </div>
+
+      {/* Search & Filter */}
+      <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[260px] flex-1">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#787D82]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search form name, form ID, project name, ERP source name..."
+              className="w-full rounded-lg border border-[#DCD6CA] bg-white py-2 pl-9 pr-3 text-sm text-[#2E3133] placeholder-[#948B7B] focus:border-[#D97D16] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {(["ALL", "PENDING", "MAPPED"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setStatusFilter(tab)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  statusFilter === tab
+                    ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C]"
+                    : "border-[#DCD6CA] bg-[#F9F8F6] text-[#585C60] hover:bg-[#EFECE4]"
+                }`}
+              >
+                {tab === "ALL" ? "All Forms" : tab === "PENDING" ? "Pending" : "Mapped"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Mapping Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E]">
+              <tr>
+                <th className="min-w-[240px] px-3 py-2.5">Meta Form (Latest First)</th>
+                <th className="min-w-[190px] px-3 py-2.5">Project Name *</th>
+                <th className="min-w-[160px] px-3 py-2.5">ERP Source *</th>
+                <th className="min-w-[210px] px-3 py-2.5">ERP Source Name *</th>
+                <th className="min-w-[230px] px-3 py-2.5">ERP Source Description</th>
+                <th className="min-w-[150px] px-3 py-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EAE6DC]">
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-sm text-[#787D82]">
+                    Syncing and loading Meta forms...
+                  </td>
+                </tr>
+              ) : filteredRows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-sm text-[#787D82]">
+                    No forms match your filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredRows.map((row) => {
+                  const draft = drafts[row.formId] ?? {
+                    projectName: row.projectName ?? "",
+                    erpSource: row.erpSource ?? "Digital Marketing",
+                    erpSourceName: row.erpSourceName ?? "",
+                    erpSourceDescription: row.erpSourceDescription ?? "",
+                    erpEnabled: row.erpEnabled,
+                  };
+                  const mapped = isRowMapped(row);
+                  const dirty =
+                    draft.projectName !== (row.projectName ?? "") ||
+                    draft.erpSource !== (row.erpSource ?? "Digital Marketing") ||
+                    draft.erpSourceName !== (row.erpSourceName ?? "") ||
+                    draft.erpSourceDescription !== (row.erpSourceDescription ?? "") ||
+                    draft.erpEnabled !== row.erpEnabled;
+
+                  return (
+                    <tr
+                      key={row.formId}
+                      className={!mapped ? "bg-[#FFFDF8] hover:bg-[#FFF8EC]" : "hover:bg-[#FAF8F3]"}
+                    >
+                      <td className="px-3 py-3 align-top">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-semibold text-[#2E3133]">
+                            {row.formName ?? `Form ${row.formId}`}
+                          </div>
+                          {mapped ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Mapped
+                            </span>
+                          ) : (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 text-[10px] font-semibold text-[#B8660C]">
+                              <Clock className="h-3 w-3" />
+                              Pending
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 font-mono text-[11px] text-[#787D82]">
+                          ID: {row.formId}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#6B7075]">
+                          {row.formCreatedTime
+                            ? `Meta Created: ${new Date(row.formCreatedTime).toLocaleString("en-IN", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}`
+                            : `Synced: ${new Date(row.createdAt).toLocaleDateString("en-IN", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              })}`}
+                        </div>
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <input
+                          type="text"
+                          list="erp-project-suggestions"
+                          value={draft.projectName}
+                          onChange={(e) =>
+                            updateDraft(row.formId, { projectName: e.target.value })
+                          }
+                          placeholder="e.g. Guru Punvaanii EKA"
+                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                        />
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <input
+                          type="text"
+                          list="erp-source-suggestions"
+                          value={draft.erpSource}
+                          onChange={(e) =>
+                            updateDraft(row.formId, { erpSource: e.target.value })
+                          }
+                          placeholder="e.g. Digital Marketing"
+                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                        />
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <input
+                          type="text"
+                          value={draft.erpSourceName}
+                          onChange={(e) =>
+                            updateDraft(row.formId, { erpSourceName: e.target.value })
+                          }
+                          placeholder="e.g. Meta_EKA_Static_Dec_14"
+                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                        />
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <input
+                          type="text"
+                          value={draft.erpSourceDescription}
+                          onChange={(e) =>
+                            updateDraft(row.formId, { erpSourceDescription: e.target.value })
+                          }
+                          placeholder="e.g. EKA | Static | Dec | 14@F@FACEBOOK"
+                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                        />
+                      </td>
+
+                      <td className="px-3 py-3 text-right align-top">
+                        <div className="inline-flex items-center gap-1.5">
+                          {(!draft.projectName || !draft.erpSourceName || !draft.erpSourceDescription) && (
+                            <button
+                              type="button"
+                              onClick={() => handleAutoFill(row)}
+                              title="Auto-suggest from Meta Form Name"
+                              className="inline-flex items-center gap-1 rounded-md border border-[#F0CFA3] bg-[#FFF6E9] px-2 py-1.5 text-[11px] font-medium text-[#B8660C] hover:bg-[#FDE6C4]"
+                            >
+                              <Sparkles className="h-3 w-3" />
+                              Suggest
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={savingId === row.formId}
+                            onClick={() => void handleSaveRow(row)}
+                            className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                              savedFlashId === row.formId
+                                ? "bg-emerald-600 text-white"
+                                : dirty || !mapped
+                                  ? "bg-[#D97D16] text-white hover:bg-[#B8660C]"
+                                  : "border border-[#DCD6CA] bg-white text-[#2E3133] hover:bg-[#F3F0E8]"
+                            }`}
+                          >
+                            <Save className="h-3 w-3" />
+                            {savingId === row.formId
+                              ? "Saving..."
+                              : savedFlashId === row.formId
+                                ? "Saved"
+                                : "Save"}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

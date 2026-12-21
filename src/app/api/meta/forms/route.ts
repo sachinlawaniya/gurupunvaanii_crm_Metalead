@@ -24,6 +24,7 @@ interface LeadFormDTO {
 
 interface LeadgenFormsResponse {
   data?: LeadFormDTO[];
+  paging?: { next?: string };
 }
 
 interface AdAccountsResponse {
@@ -154,7 +155,12 @@ export async function GET(request: NextRequest) {
       });
 
       if (res.data && res.data.length > 0) {
-        return NextResponse.json({ forms: res.data, source: "leadgen_forms" });
+        const sorted = [...res.data].sort((a, b) => {
+          const ta = a.created_time ? new Date(a.created_time).getTime() : 0;
+          const tb = b.created_time ? new Date(b.created_time).getTime() : 0;
+          return tb - ta;
+        });
+        return NextResponse.json({ forms: sorted, source: "leadgen_forms" });
       }
     } catch {
       // Fallback below when pages_manage_ads is not granted on the Meta App

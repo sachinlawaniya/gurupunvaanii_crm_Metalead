@@ -27,6 +27,7 @@ function createPgPool(): Pool {
 
   return new Pool({
     connectionString: cleanUrl,
+    max: 3,
     ssl: isLocal ? undefined : { rejectUnauthorized: false },
   });
 }

@@ -91,28 +91,34 @@ model MetaPage {
 }
 
 model MetaFormMapping {
-  id                  String   @id @default(cuid())
-  pageId              String
-  pageName            String?
-  formId              String   @unique
-  formName            String?
-  adAccountId         String?
-  campaignId          String?
-  campaignName        String?
-  adSetId             String?
-  adSetName           String?
-  fieldMapping        Json
-  defaultValues       Json     @default("{}")
-  erpEnabled          Boolean  @default(true)
-  erpEndpointOverride String?
-  capiDatasetId       String?
-  isActive            Boolean  @default(true)
-  connectionId        String?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                   String    @id @default(cuid())
+  pageId               String
+  pageName             String?
+  formId               String    @unique
+  formName             String?
+  formCreatedTime      DateTime?
+  projectName          String?
+  erpSource            String?
+  erpSourceName        String?
+  erpSourceDescription String?
+  adAccountId          String?
+  campaignId           String?
+  campaignName         String?
+  adSetId              String?
+  adSetName            String?
+  fieldMapping         Json
+  defaultValues        Json      @default("{}")
+  erpEnabled           Boolean   @default(true)
+  erpEndpointOverride  String?
+  capiDatasetId        String?
+  isActive             Boolean   @default(true)
+  connectionId         String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   @@index([pageId, isActive])
   @@index([connectionId])
+  @@index([formCreatedTime(sort: Desc)])
   @@map("meta_form_mappings")
 }
 

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, GitMerge, LayoutDashboard, ShieldCheck, AlertTriangle, LogOut } from "lucide-react";
+import { Activity, FileSpreadsheet, GitMerge, LayoutDashboard, ShieldCheck, AlertTriangle, LogOut } from "lucide-react";
 
 interface HealthSummary {
   ok: boolean;
@@ -24,6 +24,7 @@ interface HealthSummary {
 
 const NAV_ITEMS = [
   { href: "/", label: "Lead Dashboard", icon: LayoutDashboard },
+  { href: "/form-mapping", label: "Form Mapping", icon: FileSpreadsheet },
   { href: "/mappings", label: "Assign & Mapping", icon: GitMerge },
   { href: "/monitoring", label: "Logs & Reconciliation", icon: Activity },
 ];

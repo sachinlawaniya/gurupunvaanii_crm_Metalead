@@ -137,7 +137,7 @@ export function applyFormMappingAndNormalize(
     ...(defaults?.customFields ?? {}),
   };
 
-  if (mapping?.customFields) {
+  if (mapping?.customFields && Object.keys(mapping.customFields).length > 0) {
     for (const [erpField, metaKey] of Object.entries(mapping.customFields)) {
       const val = extractFirstValue(fieldMap, metaKey);
       if (val !== undefined) {
