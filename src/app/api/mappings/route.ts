@@ -32,7 +32,7 @@ const mappingSchema = z.object({
     })
     .optional()
     .default({}),
-  erpEnabled: z.boolean().optional().default(true),
+  erpEnabled: z.boolean().optional().default(false),
   erpEndpointOverride: z.string().optional().nullable(),
   capiDatasetId: z.string().optional().nullable(),
   isActive: z.boolean().optional().default(true),

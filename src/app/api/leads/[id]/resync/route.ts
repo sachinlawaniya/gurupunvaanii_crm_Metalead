@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { enqueueCapiSync, enqueueErpSync } from "@/lib/queues";
 import { pingRedisOnce } from "@/lib/redis";
 import { deliverCapiEventForLead } from "@/lib/capi-sync";
+import { deliverErpSyncForLead } from "@/lib/erp-sync";
 
 const resyncSchema = z.object({
   target: z.enum(["ERP", "CAPI", "BOTH"]).default("BOTH"),
@@ -43,7 +44,13 @@ export async function POST(
       });
       queued.push("ERP");
     } else {
-      errors.push("ERP queue skipped: Redis is offline.");
+      const res = await deliverErpSyncForLead({
+        leadId: lead.id,
+        source: "DASHBOARD",
+      });
+      if (res.synced) queued.push("ERP (direct)");
+      else if (res.skipped) errors.push("ERP skipped: form ERP push is OFF.");
+      else if (res.error) errors.push(res.error);
     }
   }
 

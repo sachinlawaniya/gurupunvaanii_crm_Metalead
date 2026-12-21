@@ -328,10 +328,12 @@ export default function FormMappingPage() {
 
   const stats = useMemo(() => {
     const mapped = rows.filter(isRowMapped).length;
+    const erpActive = rows.filter((r) => r.erpEnabled && isRowMapped(r)).length;
     return {
       total: rows.length,
       mapped,
       pending: rows.length - mapped,
+      erpActive,
     };
   }, [rows]);
 
@@ -497,7 +499,7 @@ export default function FormMappingPage() {
       )}
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <button
           type="button"
           onClick={() => setStatusFilter("ALL")}
@@ -539,6 +541,12 @@ export default function FormMappingPage() {
           <div className="mt-1 text-2xl font-bold text-[#D97D16]">{stats.pending}</div>
           <div className="mt-1 text-xs text-[#787D82]">Click to filter unmapped forms</div>
         </button>
+
+        <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 text-left shadow-xs">
+          <div className="text-xs font-medium text-emerald-800">Auto-Send to ERP ON</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-800">{stats.erpActive}</div>
+          <div className="mt-1 text-xs text-emerald-700">Sirf ON forms ERP mein jayenge</div>
+        </div>
       </div>
 
       {/* Search & Filter */}
@@ -583,19 +591,20 @@ export default function FormMappingPage() {
                 <th className="min-w-[160px] px-3 py-2.5">ERP Source *</th>
                 <th className="min-w-[210px] px-3 py-2.5">ERP Source Name *</th>
                 <th className="min-w-[230px] px-3 py-2.5">ERP Source Description</th>
+                <th className="min-w-[110px] px-3 py-2.5">Send to ERP</th>
                 <th className="min-w-[150px] px-3 py-2.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EAE6DC]">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-sm text-[#787D82]">
+                  <td colSpan={7} className="py-10 text-center text-sm text-[#787D82]">
                     Syncing and loading Meta forms...
                   </td>
                 </tr>
               ) : filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-sm text-[#787D82]">
+                  <td colSpan={7} className="py-10 text-center text-sm text-[#787D82]">
                     No forms match your filter.
                   </td>
                 </tr>
@@ -716,6 +725,27 @@ export default function FormMappingPage() {
                           placeholder="e.g. EKA | Static | Dec | 14@F@FACEBOOK"
                           className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
                         />
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDraft(row.formId, { erpEnabled: !draft.erpEnabled })
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            draft.erpEnabled
+                              ? "border-[#A7F3D0] bg-[#ECFDF5] text-emerald-800 hover:bg-emerald-100"
+                              : "border-[#DCD6CA] bg-[#F4F1EA] text-[#666A6E] hover:bg-[#EAE6DC]"
+                          }`}
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              draft.erpEnabled ? "bg-emerald-600" : "bg-[#948B7B]"
+                            }`}
+                          />
+                          {draft.erpEnabled ? "ON" : "OFF"}
+                        </button>
                       </td>
 
                       <td className="px-3 py-3 text-right align-top">

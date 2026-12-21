@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { enqueueErpSync, type LeadIngestionJobData } from "@/lib/queues";
+import { pingRedisOnce } from "@/lib/redis";
+import { deliverErpSyncForLead } from "@/lib/erp-sync";
 import { getPageOrUserToken, metaGraphFetch } from "@/lib/meta-client";
 import {
   applyFormMappingAndNormalize,
@@ -131,7 +133,13 @@ export async function ingestSingleLead(
   );
 
   const env = getEnv();
-  const shouldSyncErp = env.ERP_SYNC_ENABLED && (formMapping?.erpEnabled ?? true);
+  const hasValidErpMapping = Boolean(
+    formMapping?.erpEnabled &&
+      formMapping?.projectName?.trim() &&
+      formMapping?.erpSource?.trim() &&
+      formMapping?.erpSourceName?.trim()
+  );
+  const shouldSyncErp = env.ERP_SYNC_ENABLED && hasValidErpMapping;
 
   // 5. Transactional Outbox write: save Lead + LeadEvent + OutboxEvent atomically
   let createdLeadId: string;
@@ -160,7 +168,7 @@ export async function ingestSingleLead(
           rawFieldData: (leadDetails.field_data ?? []) as unknown as Prisma.InputJsonValue,
           metaCreatedTime: leadDetails.created_time ? new Date(leadDetails.created_time) : null,
           status: "RAW",
-          erpSyncStatus: shouldSyncErp ? "PENDING" : "SYNCED",
+          erpSyncStatus: shouldSyncErp ? "PENDING" : "SKIPPED",
           capiSyncStatus: "PENDING",
           connectionId: ownerConnectionId,
         },
@@ -208,22 +216,39 @@ export async function ingestSingleLead(
     throw err;
   }
 
-  // 6. Dispatch ERP sync job to BullMQ when Redis is available
+  // 6. Dispatch ERP sync via BullMQ when Redis is up, else deliver directly
   let erpDispatched = false;
-  if (outboxEventId && !skipQueueDispatch) {
-    try {
-      await enqueueErpSync({
+  if (outboxEventId) {
+    const redisUp = !skipQueueDispatch && (await pingRedisOnce());
+    if (redisUp) {
+      try {
+        await enqueueErpSync({
+          leadId: createdLeadId,
+          leadgenId: leadgen_id,
+          outboxEventId,
+        });
+        await prisma.outboxEvent.update({
+          where: { id: outboxEventId },
+          data: { status: "DISPATCHED", dispatchedAt: new Date() },
+        });
+        erpDispatched = true;
+      } catch (err) {
+        logger.warn({ err, outboxEventId }, "Redis enqueue failed; falling back to direct ERP delivery");
+      }
+    }
+
+    if (!erpDispatched) {
+      const directRes = await deliverErpSyncForLead({
         leadId: createdLeadId,
-        leadgenId: leadgen_id,
-        outboxEventId,
+        source,
       });
-      await prisma.outboxEvent.update({
-        where: { id: outboxEventId },
-        data: { status: "DISPATCHED", dispatchedAt: new Date() },
-      });
-      erpDispatched = true;
-    } catch (err) {
-      logger.warn({ err, outboxEventId }, "Redis unavailable; OutboxEvent kept PENDING for sweeper");
+      if (directRes.synced) {
+        await prisma.outboxEvent.update({
+          where: { id: outboxEventId },
+          data: { status: "DISPATCHED", dispatchedAt: new Date() },
+        });
+        erpDispatched = true;
+      }
     }
   }
 

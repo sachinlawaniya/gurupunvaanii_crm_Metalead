@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { verifyMetaSignature } from "@/lib/crypto";
 import { enqueueLeadIngestion } from "@/lib/queues";
+import { pingRedisOnce } from "@/lib/redis";
+import { ingestSingleLead } from "@/lib/ingest-lead";
 import { logger } from "@/lib/logger";
 
 interface MetaLeadgenWebhookPayload {
@@ -135,15 +137,29 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    await Promise.all(
-      leadgenEvents.map((evt) =>
-        enqueueLeadIngestion({
-          ...evt,
-          webhook_log_id: webhookLog.id,
-          source: "WEBHOOK",
-        })
-      )
-    );
+    const redisUp = await pingRedisOnce();
+    if (redisUp) {
+      await Promise.all(
+        leadgenEvents.map((evt) =>
+          enqueueLeadIngestion({
+            ...evt,
+            webhook_log_id: webhookLog.id,
+            source: "WEBHOOK",
+          })
+        )
+      );
+    } else {
+      await Promise.all(
+        leadgenEvents.map((evt) =>
+          ingestSingleLead({
+            ...evt,
+            webhook_log_id: webhookLog.id,
+            source: "WEBHOOK",
+            skipQueueDispatch: true,
+          })
+        )
+      );
+    }
 
     const latencyMs = Date.now() - startedAt;
 

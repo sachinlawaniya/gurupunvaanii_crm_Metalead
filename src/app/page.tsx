@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 type LeadStatus = "RAW" | "QUALIFIED" | "DISQUALIFIED" | "CONVERTED";
-type SyncStatus = "PENDING" | "SYNCED" | "FAILED";
+type SyncStatus = "PENDING" | "SYNCED" | "FAILED" | "SKIPPED";
 
 interface LeadRecord {
   id: string;
@@ -102,6 +102,7 @@ function SyncBadge({
     PENDING: "border-[#F0CFA3] bg-[#FFF6E9] text-[#B8660C]",
     SYNCED: "border-[#A7F3D0] bg-[#ECFDF5] text-[#2E3133]",
     FAILED: "border-rose-200 bg-rose-50 text-rose-700",
+    SKIPPED: "border-[#DCD6CA] bg-[#F4F1EA] text-[#666A6E]",
   };
   return (
     <span
@@ -112,6 +113,8 @@ function SyncBadge({
         <CheckCircle2 className="h-3 w-3" />
       ) : status === "FAILED" ? (
         <AlertCircle className="h-3 w-3" />
+      ) : status === "SKIPPED" ? (
+        <X className="h-3 w-3" />
       ) : (
         <Clock className="h-3 w-3" />
       )}
@@ -694,6 +697,7 @@ export default function DashboardPage() {
             <option value="">ERP: All</option>
             <option value="PENDING">ERP: PENDING</option>
             <option value="SYNCED">ERP: SYNCED</option>
+            <option value="SKIPPED">ERP: SKIPPED</option>
             <option value="FAILED">ERP: FAILED</option>
           </select>
 

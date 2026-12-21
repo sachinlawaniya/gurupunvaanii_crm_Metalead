@@ -46,7 +46,7 @@ const saveFormMappingSchema = z.object({
   erpSource: z.string().trim().min(1, "ERP Source is required"),
   erpSourceName: z.string().trim().min(1, "ERP Source Name is required"),
   erpSourceDescription: z.string().trim().optional().default(""),
-  erpEnabled: z.boolean().optional().default(true),
+  erpEnabled: z.boolean().optional().default(false),
 });
 
 async function fetchMetaFormsForPages(
@@ -230,7 +230,7 @@ export async function GET(request: NextRequest) {
                 defaultValues: {
                   source: "Meta Lead Ad",
                 },
-                erpEnabled: true,
+                erpEnabled: false,
                 connectionId,
               });
             } else if (

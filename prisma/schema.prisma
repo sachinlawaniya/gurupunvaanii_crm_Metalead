@@ -31,6 +31,7 @@ enum SyncStatus {
   PENDING
   SYNCED
   FAILED
+  SKIPPED
 }
 
 enum WebhookSource {
@@ -108,7 +109,7 @@ model MetaFormMapping {
   adSetName            String?
   fieldMapping         Json
   defaultValues        Json      @default("{}")
-  erpEnabled           Boolean   @default(true)
+  erpEnabled           Boolean   @default(false)
   erpEndpointOverride  String?
   capiDatasetId        String?
   isActive             Boolean   @default(true)
