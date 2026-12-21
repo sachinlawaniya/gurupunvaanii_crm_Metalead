@@ -19,6 +19,40 @@ function cleanLabel(raw: string): string {
     .trim();
 }
 
+function getIstDateKeyAndLabel(date: Date): { dateKey: string; dateLabel: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const map = new Map(parts.map((p) => [p.type, p.value]));
+  const dateKey = `${map.get("year") ?? "2026"}-${map.get("month") ?? "01"}-${map.get("day") ?? "01"}`;
+  const dateLabel = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+  return { dateKey, dateLabel };
+}
+
+function inferProjectName(
+  mappedProject: string | null | undefined,
+  campaignName?: string | null,
+  formName?: string | null
+): string {
+  if (mappedProject?.trim()) return mappedProject.trim();
+  const hay = `${campaignName ?? ""} ${formName ?? ""}`.toUpperCase();
+  if (hay.includes("EKA")) return "Guru Punvaanii EKA";
+  if (hay.includes("EUREKA")) return "Guru Punvaanii Eureka";
+  if (hay.includes("ELEGANCE")) return "Guru Punvaanii Elegance";
+  if (hay.includes("ERNIKA")) return "Guru Punvaanii Ernika";
+  if (hay.includes("EXOTICA")) return "Guru Punvaanii Exotica";
+  if (hay.includes("ELANZA")) return "Guru Punvaanii Elanza";
+  return "Unmapped Project";
+}
+
 function getIstHourAndWeekday(date: Date): { hour: number; weekday: string } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
@@ -86,6 +120,7 @@ export async function GET(request: NextRequest) {
             adSetName: true,
             name: true,
             email: true,
+            phone: true,
             phone10Digit: true,
             city: true,
             status: true,
@@ -161,14 +196,16 @@ export async function GET(request: NextRequest) {
     }
     const availableProjects = Array.from(projectSet).sort((a, b) => a.localeCompare(b));
 
-    const getProjectForLead = (formId: string | null): string => {
-      if (!formId) return "Unmapped Project";
-      const mapped = mappingByFormId.get(formId)?.projectName?.trim();
-      return mapped || "Unmapped Project";
+    const getProjectForLead = (
+      formId: string | null,
+      campaignName?: string | null
+    ): string => {
+      const mapping = formId ? mappingByFormId.get(formId) : undefined;
+      return inferProjectName(mapping?.projectName, campaignName, mapping?.formName);
     };
 
     const leads = projectFilter
-      ? allLeads.filter((l) => getProjectForLead(l.formId) === projectFilter)
+      ? allLeads.filter((l) => getProjectForLead(l.formId, l.campaignName) === projectFilter)
       : allLeads;
 
     // ------------------------------------------------------------------
@@ -324,11 +361,24 @@ export async function GET(request: NextRequest) {
       ])
     );
 
+    // Pivot Matrix (IST Date x Project) + Domestic vs NRI
+    const pivotDateMap = new Map<
+      string,
+      { dateKey: string; dateLabel: string; counts: Record<string, number>; total: number }
+    >();
+    const pivotProjectsSet = new Set<string>();
+    const pivotColumnTotals: Record<string, number> = {};
+    const domesticVsNri = { india: 0, international: 0, unknown: 0 };
+
     const leadById = new Map(leads.map((l) => [l.id, l]));
 
     for (const lead of leads) {
       const mapping = lead.formId ? mappingByFormId.get(lead.formId) : undefined;
-      const projectName = mapping?.projectName?.trim() || "Unmapped Project";
+      const projectName = inferProjectName(
+        mapping?.projectName,
+        lead.campaignName,
+        mapping?.formName
+      );
       const campaignName = lead.campaignName || "Unattributed / Organic";
       const formName = mapping?.formName || (lead.formId ? `Form ${lead.formId}` : "Unknown Form");
       const erpSourceName = mapping?.erpSourceName || "—";
@@ -540,6 +590,28 @@ export async function GET(request: NextRequest) {
         if (lead.status === "QUALIFIED") wBucket.qualified += 1;
         if (lead.status === "CONVERTED") wBucket.converted += 1;
       }
+
+      // 9. Date x Project Pivot + Domestic vs NRI
+      const { dateKey, dateLabel } = getIstDateKeyAndLabel(arrivalDate);
+      pivotProjectsSet.add(projectName);
+      pivotColumnTotals[projectName] = (pivotColumnTotals[projectName] ?? 0) + 1;
+      const pRow = pivotDateMap.get(dateKey) ?? {
+        dateKey,
+        dateLabel,
+        counts: {},
+        total: 0,
+      };
+      pRow.counts[projectName] = (pRow.counts[projectName] ?? 0) + 1;
+      pRow.total += 1;
+      pivotDateMap.set(dateKey, pRow);
+
+      if (!lead.phone) {
+        domesticVsNri.unknown += 1;
+      } else if (lead.phone.startsWith("+91")) {
+        domesticVsNri.india += 1;
+      } else {
+        domesticVsNri.international += 1;
+      }
     }
 
     // Finalize percentages
@@ -701,6 +773,19 @@ export async function GET(request: NextRequest) {
         peakHourLabel: peakHour && peakHour.total > 0 ? peakHour.label : "—",
         peakWeekdayLabel: peakWeekday && peakWeekday.total > 0 ? peakWeekday.weekday : "—",
       },
+      pivotMatrix: {
+        projects: Array.from(pivotProjectsSet).sort((a, b) => {
+          if (a === "Unmapped Project") return 1;
+          if (b === "Unmapped Project") return -1;
+          return (pivotColumnTotals[b] ?? 0) - (pivotColumnTotals[a] ?? 0);
+        }),
+        rows: Array.from(pivotDateMap.values()).sort((a, b) =>
+          b.dateKey.localeCompare(a.dateKey)
+        ),
+        columnTotals: pivotColumnTotals,
+        grandTotal: leads.length,
+      },
+      domesticVsNri,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to generate reports";

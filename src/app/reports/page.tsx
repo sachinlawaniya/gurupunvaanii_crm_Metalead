@@ -11,11 +11,15 @@ import {
   Filter,
   IndianRupee,
   Megaphone,
+  PieChart,
+  Printer,
   RefreshCw,
   Search,
   Sparkles,
+  Table2,
   TrendingUp,
 } from "lucide-react";
+import { CircleChart, getPaletteColor } from "@/components/CircleChart";
 
 type ReportTabId =
   | "project-summary"
@@ -175,6 +179,22 @@ interface ReportsResponse {
     peakHourLabel: string;
     peakWeekdayLabel: string;
   };
+  pivotMatrix: {
+    projects: string[];
+    rows: Array<{
+      dateKey: string;
+      dateLabel: string;
+      counts: Record<string, number>;
+      total: number;
+    }>;
+    columnTotals: Record<string, number>;
+    grandTotal: number;
+  };
+  domesticVsNri: {
+    india: number;
+    international: number;
+    unknown: number;
+  };
 }
 
 const REPORT_TABS: Array<{
@@ -222,6 +242,8 @@ export default function ReportsPage() {
   const [endDate, setEndDate] = useState("");
   const [projectName, setProjectName] = useState("");
   const [search, setSearch] = useState("");
+  const [presentationMode, setPresentationMode] = useState(false);
+  const [fourthCircleMode, setFourthCircleMode] = useState<"ERP" | "GEO">("ERP");
 
   const applyDatePreset = (
     preset: "ALL" | "TODAY" | "YESTERDAY" | "7D" | "30D" | "CUSTOM"
@@ -354,6 +376,27 @@ export default function ReportsPage() {
   const handleExportActiveCsv = () => {
     if (!data) return;
     const stamp = new Date().toISOString().slice(0, 10);
+
+    if (presentationMode) {
+      const projects = data.pivotMatrix.projects;
+      downloadCsv(
+        `pivot-date-x-project-${stamp}.csv`,
+        ["Date (IST)", ...projects, "Row Total"],
+        [
+          ...data.pivotMatrix.rows.map((r) => [
+            r.dateLabel,
+            ...projects.map((p) => r.counts[p] ?? 0),
+            r.total,
+          ]),
+          [
+            "Grand Total",
+            ...projects.map((p) => data.pivotMatrix.columnTotals[p] ?? 0),
+            data.pivotMatrix.grandTotal,
+          ],
+        ]
+      );
+      return;
+    }
 
     if (activeTab === "project-summary") {
       downloadCsv(
@@ -515,7 +558,38 @@ export default function ReportsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPresentationMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors ${
+              presentationMode
+                ? "bg-[#2E3133] text-white hover:bg-[#1E2022]"
+                : "border border-[#2E3133] bg-[#2E3133] text-white hover:bg-[#1E2022]"
+            }`}
+          >
+            {presentationMode ? (
+              <>
+                <Table2 className="h-3.5 w-3.5 text-[#F0CFA3]" />
+                Back to Tabular Reports
+              </>
+            ) : (
+              <>
+                <PieChart className="h-3.5 w-3.5 text-[#F0CFA3]" />
+                Executive Visual Deck
+              </>
+            )}
+          </button>
+          {presentationMode && (
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD6CA] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F3F0E8]"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print / PDF
+            </button>
+          )}
           <button
             type="button"
             disabled={!data}
@@ -612,27 +686,29 @@ export default function ReportsPage() {
       </div>
 
       {/* 8 Report Switcher Tabs */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-        {REPORT_TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
-                active
-                  ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C] shadow-xs"
-                  : "border-[#E5E0D5] bg-white text-[#585C60] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
-              }`}
-            >
-              <Icon className={`h-4 w-4 shrink-0 ${active ? "text-[#D97D16]" : "text-[#787D82]"}`} />
-              <span className="truncate">{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {!presentationMode && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+          {REPORT_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+                  active
+                    ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C] shadow-xs"
+                    : "border-[#E5E0D5] bg-white text-[#585C60] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+                }`}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${active ? "text-[#D97D16]" : "text-[#787D82]"}`} />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -644,7 +720,259 @@ export default function ReportsPage() {
         <div className="rounded-xl border border-[#E5E0D5] bg-white p-12 text-center text-sm text-[#787D82]">
           Generating reports from live database...
         </div>
-      ) : !data ? null : (
+      ) : !data ? null : presentationMode ? (
+        <div className="space-y-6">
+          {/* Executive Presentation KPI Strip */}
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+            <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-[#666A6E]">Total Leads</div>
+              <div className="mt-1 text-2xl font-bold text-[#2E3133]">{data.funnelTat.total}</div>
+              <div className="mt-1 text-xs text-[#787D82]">
+                Across {data.pivotMatrix.projects.length} project(s)
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#F0CFA3] bg-[#FFFDF8] p-4 shadow-xs">
+              <div className="text-xs font-medium text-[#B8660C]">Qualified + Converted</div>
+              <div className="mt-1 text-2xl font-bold text-[#D97D16]">
+                {data.funnelTat.qualified + data.funnelTat.converted}
+              </div>
+              <div className="mt-1 text-xs text-[#787D82]">
+                {data.funnelTat.total > 0
+                  ? `${Math.round(((data.funnelTat.qualified + data.funnelTat.converted) / data.funnelTat.total) * 100)}% qualification rate`
+                  : "0% qualification rate"}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 shadow-xs">
+              <div className="text-xs font-medium text-emerald-800">ERP Synced</div>
+              <div className="mt-1 text-2xl font-bold text-emerald-800">{data.erpAudit.synced}</div>
+              <div className="mt-1 text-xs text-emerald-700">
+                Skipped: {data.erpAudit.skipped} | Failed: {data.erpAudit.failed}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-[#666A6E]">Peak Lead Hour (IST)</div>
+              <div className="mt-1 text-2xl font-bold text-[#2E3133]">
+                {data.arrivalPattern.peakHourLabel}
+              </div>
+              <div className="mt-1 text-xs text-[#787D82]">
+                Top Day: {data.arrivalPattern.peakWeekdayLabel}
+              </div>
+            </div>
+          </div>
+
+          {/* 4 Circle / Donut Graphs */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            <CircleChart
+              title="1. Project-Wise Lead Share"
+              subtitle="Hover any slice to inspect project count & share %"
+              centerLabel="All Leads"
+              slices={data.pivotMatrix.projects.map((proj, idx) => ({
+                label: proj,
+                value: data.pivotMatrix.columnTotals[proj] ?? 0,
+                color: getPaletteColor(idx),
+              }))}
+            />
+
+            <CircleChart
+              title="2. Funnel Stage Breakdown"
+              subtitle="RAW vs Qualified vs Converted vs Disqualified"
+              centerLabel="Pipeline"
+              slices={[
+                { label: "RAW", value: data.funnelTat.raw, color: "#B6893B" },
+                { label: "QUALIFIED", value: data.funnelTat.qualified, color: "#D97D16" },
+                { label: "CONVERTED", value: data.funnelTat.converted, color: "#059669" },
+                { label: "DISQUALIFIED", value: data.funnelTat.disqualified, color: "#94A3B8" },
+              ]}
+            />
+
+            <CircleChart
+              title="3. Customer Budget Bracket Share"
+              subtitle="Based on Meta Lead Form budget responses"
+              centerLabel="Responses"
+              emptyText="No budget answers in selected range"
+              slices={(() => {
+                const agg = new Map<string, number>();
+                for (const b of data.intentInsights.budgetSlabs) {
+                  agg.set(b.budgetSlab, (agg.get(b.budgetSlab) ?? 0) + b.total);
+                }
+                return Array.from(agg.entries())
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 8)
+                  .map(([label, value], idx) => ({
+                    label,
+                    value,
+                    color: getPaletteColor(idx),
+                  }));
+              })()}
+            />
+
+            <div className="relative">
+              <div className="absolute right-4 top-4 z-10 inline-flex rounded-lg border border-[#DCD6CA] bg-[#F9F8F6] p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setFourthCircleMode("ERP")}
+                  className={`rounded-md px-2 py-1 transition-colors ${
+                    fourthCircleMode === "ERP"
+                      ? "bg-[#D97D16] text-white"
+                      : "text-[#585C60] hover:text-[#2E3133]"
+                  }`}
+                >
+                  ERP Sync
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFourthCircleMode("GEO")}
+                  className={`rounded-md px-2 py-1 transition-colors ${
+                    fourthCircleMode === "GEO"
+                      ? "bg-[#D97D16] text-white"
+                      : "text-[#585C60] hover:text-[#2E3133]"
+                  }`}
+                >
+                  India vs NRI
+                </button>
+              </div>
+              {fourthCircleMode === "ERP" ? (
+                <CircleChart
+                  title="4. StrategicERP Sync Mix"
+                  subtitle="Synced vs Skipped vs Pending vs Failed"
+                  centerLabel="ERP"
+                  slices={[
+                    { label: "SYNCED", value: data.erpAudit.synced, color: "#059669" },
+                    { label: "SKIPPED", value: data.erpAudit.skipped, color: "#94A3B8" },
+                    { label: "PENDING", value: data.erpAudit.pending, color: "#D97D16" },
+                    { label: "FAILED", value: data.erpAudit.failed, color: "#E11D48" },
+                  ]}
+                />
+              ) : (
+                <CircleChart
+                  title="4. Domestic (+91) vs NRI"
+                  subtitle="Lead geography split by phone country code"
+                  centerLabel="Buyers"
+                  slices={[
+                    { label: "India (+91)", value: data.domesticVsNri.india, color: "#D97D16" },
+                    {
+                      label: "International / NRI",
+                      value: data.domesticVsNri.international,
+                      color: "#2563EB",
+                    },
+                    { label: "Unknown", value: data.domesticVsNri.unknown, color: "#94A3B8" },
+                  ]}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Interactive Date x Project Pivot Matrix */}
+          <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[#2E3133]">
+                  Date × Project Pivot Matrix (IST)
+                </h2>
+                <p className="text-xs text-[#666A6E]">
+                  Har date par har project ki exact lead count — darker amber cells peak volume dikhate hain.
+                </p>
+              </div>
+              <span className="text-xs font-medium text-[#6B7075]">
+                {data.pivotMatrix.rows.length} day(s) | Grand Total: {data.pivotMatrix.grandTotal}
+              </span>
+            </div>
+
+            <div className="erp-scroll overflow-x-auto rounded-lg border border-[#EAE6DC]">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E]">
+                  <tr>
+                    <th className="sticky left-0 z-10 bg-[#F9F8F6] px-3 py-2.5">Date (IST)</th>
+                    {data.pivotMatrix.projects.map((proj) => (
+                      <th key={proj} className="min-w-[130px] px-3 py-2.5 text-right">
+                        {proj}
+                      </th>
+                    ))}
+                    <th className="bg-[#FFF5E8] px-3 py-2.5 text-right font-bold text-[#B8660C]">
+                      Total
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAE6DC]">
+                  {data.pivotMatrix.rows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={data.pivotMatrix.projects.length + 2}
+                        className="py-8 text-center text-[#787D82]"
+                      >
+                        No leads in selected range.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.pivotMatrix.rows
+                      .filter((r) => !q || r.dateLabel.toLowerCase().includes(q))
+                      .map((row) => {
+                        const maxCell = Math.max(
+                          1,
+                          ...Object.values(row.counts)
+                        );
+                        return (
+                          <tr key={row.dateKey} className="hover:bg-[#FAF8F3]">
+                            <td className="sticky left-0 bg-white px-3 py-2.5 font-semibold text-[#2E3133] whitespace-nowrap">
+                              {row.dateLabel}
+                            </td>
+                            {data.pivotMatrix.projects.map((proj) => {
+                              const val = row.counts[proj] ?? 0;
+                              const intensity = val > 0 ? Math.max(0.12, val / maxCell) : 0;
+                              return (
+                                <td
+                                  key={proj}
+                                  className="px-3 py-2.5 text-right font-mono"
+                                  style={
+                                    val > 0
+                                      ? {
+                                          backgroundColor: `rgba(217, 125, 22, ${
+                                            Math.min(0.28, intensity * 0.25)
+                                          })`,
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  <span
+                                    className={
+                                      val > 0
+                                        ? "font-semibold text-[#2E3133]"
+                                        : "text-[#B8AFA0]"
+                                    }
+                                  >
+                                    {val > 0 ? val : "—"}
+                                  </span>
+                                </td>
+                              );
+                            })}
+                            <td className="bg-[#FFFDF8] px-3 py-2.5 text-right font-mono font-bold text-[#B8660C]">
+                              {row.total}
+                            </td>
+                          </tr>
+                        );
+                      })
+                  )}
+                </tbody>
+                {data.pivotMatrix.rows.length > 0 && (
+                  <tfoot className="border-t-2 border-[#E5E0D5] bg-[#F9F8F6] font-bold text-[#2E3133]">
+                    <tr>
+                      <td className="sticky left-0 bg-[#F9F8F6] px-3 py-2.5">Grand Total</td>
+                      {data.pivotMatrix.projects.map((proj) => (
+                        <td key={proj} className="px-3 py-2.5 text-right font-mono">
+                          {data.pivotMatrix.columnTotals[proj] ?? 0}
+                        </td>
+                      ))}
+                      <td className="bg-[#FFF5E8] px-3 py-2.5 text-right font-mono text-[#B8660C]">
+                        {data.pivotMatrix.grandTotal}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
         <>
           {/* TAB 1: Project & Campaign Summary */}
           {activeTab === "project-summary" && (
