@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FileSpreadsheet,
   FolderPlus,
@@ -105,6 +107,63 @@ export default function FormMappingPage() {
   const [newProjectName, setNewProjectName] = useState("");
   const [addingProject, setAddingProject] = useState(false);
   const [pendingProjectRowId, setPendingProjectRowId] = useState<string | null>(null);
+
+  const topScrollRef = useRef<HTMLDivElement | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const syncingScrollRef = useRef(false);
+  const [tableScrollWidth, setTableScrollWidth] = useState(1250);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollIndicators = useCallback(() => {
+    const el = tableScrollRef.current;
+    const tbl = tableRef.current;
+    if (tbl) {
+      setTableScrollWidth(tbl.scrollWidth);
+    }
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollIndicators();
+    window.addEventListener("resize", updateScrollIndicators);
+    return () => window.removeEventListener("resize", updateScrollIndicators);
+  }, [rows, loading, search, statusFilter, updateScrollIndicators]);
+
+  const handleTopScroll = () => {
+    if (syncingScrollRef.current) return;
+    const top = topScrollRef.current;
+    const main = tableScrollRef.current;
+    if (!top || !main) return;
+    syncingScrollRef.current = true;
+    main.scrollLeft = top.scrollLeft;
+    updateScrollIndicators();
+    requestAnimationFrame(() => {
+      syncingScrollRef.current = false;
+    });
+  };
+
+  const handleTableScroll = () => {
+    if (syncingScrollRef.current) return;
+    const top = topScrollRef.current;
+    const main = tableScrollRef.current;
+    if (!top || !main) return;
+    syncingScrollRef.current = true;
+    top.scrollLeft = main.scrollLeft;
+    updateScrollIndicators();
+    requestAnimationFrame(() => {
+      syncingScrollRef.current = false;
+    });
+  };
+
+  const scrollHorizontally = (delta: number) => {
+    const main = tableScrollRef.current;
+    if (!main) return;
+    main.scrollBy({ left: delta, behavior: "smooth" });
+  };
 
   const hydrateDrafts = (list: FormMappingRow[]) => {
     const next: Record<string, DraftValues> = {};
@@ -567,7 +626,7 @@ export default function FormMappingPage() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {(["ALL", "PENDING", "MAPPED"] as const).map((tab) => (
               <button
                 key={tab}
@@ -582,13 +641,50 @@ export default function FormMappingPage() {
                 {tab === "ALL" ? "All Forms" : tab === "PENDING" ? "Pending" : "Mapped"}
               </button>
             ))}
+
+            <div className="ml-2 flex items-center gap-1 border-l border-[#E5E0D5] pl-2.5">
+              <button
+                type="button"
+                disabled={!canScrollLeft}
+                onClick={() => scrollHorizontally(-320)}
+                title="Scroll table left"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-[#DCD6CA] bg-[#F9F8F6] px-2.5 py-1.5 text-xs font-semibold text-[#2E3133] hover:bg-[#EFECE4] disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Left
+              </button>
+              <button
+                type="button"
+                disabled={!canScrollRight}
+                onClick={() => scrollHorizontally(320)}
+                title="Scroll table right (Send to ERP & Save)"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1.5 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:border-[#DCD6CA] disabled:bg-[#F9F8F6] disabled:text-[#787D82] disabled:opacity-40"
+              >
+                Right
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
+        {/* Top Synced Horizontal Scrollbar */}
+        <div
+          ref={topScrollRef}
+          onScroll={handleTopScroll}
+          className="erp-scroll mb-2 overflow-x-auto rounded border border-[#EAE6DC] bg-[#F9F8F6]"
+          aria-label="Top horizontal table scrollbar"
+        >
+          <div style={{ width: `${tableScrollWidth}px`, height: "1px" }} />
+        </div>
+
         {/* Mapping Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E]">
+        <div
+          ref={tableScrollRef}
+          onScroll={handleTableScroll}
+          className="erp-scroll max-h-[68vh] overflow-auto rounded-lg border border-[#EAE6DC]"
+        >
+          <table ref={tableRef} className="w-full text-left text-xs">
+            <thead className="sticky top-0 z-10 border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E] shadow-2xs">
               <tr>
                 <th className="min-w-[240px] px-3 py-2.5">Meta Form (Latest First)</th>
                 <th className="min-w-[190px] px-3 py-2.5">Project Name *</th>
