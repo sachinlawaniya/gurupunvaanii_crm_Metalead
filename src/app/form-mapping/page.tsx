@@ -285,6 +285,9 @@ export default function FormMappingPage() {
       return;
     }
 
+    // Auto-enable ERP push the first time a form is mapped (unless user toggled it off after mapping)
+    const shouldEnableErp = !isRowMapped(row) ? true : draft.erpEnabled;
+
     setSavingId(row.formId);
     try {
       const res = await fetch("/api/form-mappings", {
@@ -300,7 +303,7 @@ export default function FormMappingPage() {
           erpSource: draft.erpSource.trim(),
           erpSourceName: draft.erpSourceName.trim(),
           erpSourceDescription: draft.erpSourceDescription.trim(),
-          erpEnabled: draft.erpEnabled,
+          erpEnabled: shouldEnableErp,
         }),
       });
       const json = (await res.json()) as { mapping?: FormMappingRow; error?: string };
@@ -310,6 +313,7 @@ export default function FormMappingPage() {
 
       const saved = json.mapping;
       setRows((prev) => prev.map((r) => (r.formId === saved.formId ? saved : r)));
+      updateDraft(row.formId, { erpEnabled: saved.erpEnabled });
       setSavedFlashId(row.formId);
       setTimeout(() => setSavedFlashId((curr) => (curr === row.formId ? null : curr)), 2500);
       setBanner({

@@ -46,7 +46,7 @@ const saveFormMappingSchema = z.object({
   erpSource: z.string().trim().min(1, "ERP Source is required"),
   erpSourceName: z.string().trim().min(1, "ERP Source Name is required"),
   erpSourceDescription: z.string().trim().optional().default(""),
-  erpEnabled: z.boolean().optional().default(false),
+  erpEnabled: z.boolean().optional().default(true),
 });
 
 async function fetchMetaFormsForPages(
