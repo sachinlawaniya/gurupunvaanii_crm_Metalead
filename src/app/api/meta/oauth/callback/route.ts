@@ -6,6 +6,8 @@ import { createSessionToken, META_SESSION_COOKIE } from "@/lib/session";
 import { metaGraphFetch } from "@/lib/meta-client";
 import { logger } from "@/lib/logger";
 
+export const dynamic = "force-dynamic";
+
 interface AccessTokenResponse {
   access_token: string;
   token_type?: string;
@@ -37,19 +39,46 @@ export async function GET(request: NextRequest) {
   const state = searchParams.get("state");
   const oauthError = searchParams.get("error_description") ?? searchParams.get("error");
   const expectedState = request.cookies.get("meta_oauth_state")?.value;
+  const nextPath =
+    request.cookies.get("meta_oauth_next")?.value === "/social-audit"
+      ? "/social-audit"
+      : "/mappings";
+  const redirectBase = (() => {
+    try {
+      return new URL(env.META_OAUTH_REDIRECT_URI).origin;
+    } catch {
+      return env.NEXT_PUBLIC_APP_URL;
+    }
+  })();
 
   if (oauthError) {
-    logger.warn({ oauthError }, "Meta OAuth denied or returned error");
-    return NextResponse.redirect(
-      `${env.NEXT_PUBLIC_APP_URL}/mappings?error=${encodeURIComponent(oauthError)}`
+    logger.warn({ oauthError, nextPath }, "Meta OAuth denied or returned error");
+    const errRes = NextResponse.redirect(
+      `${redirectBase}${nextPath}?error=${encodeURIComponent(oauthError)}`
     );
+    errRes.cookies.delete("meta_oauth_state");
+    errRes.cookies.delete("meta_oauth_next");
+    return errRes;
   }
 
   if (!code || !state || !expectedState || state !== expectedState) {
-    return NextResponse.json(
-      { error: "Invalid OAuth state or missing authorization code" },
-      { status: 400 }
+    const reason = !code
+      ? "Missing authorization code from Meta"
+      : !state
+        ? "Missing OAuth state parameter from Meta"
+        : !expectedState
+          ? "OAuth session cookie missing or expired (please click Authorize again on leadflow.gurupunvaanii.in)"
+          : "OAuth state mismatch (please click Authorize again)";
+    logger.warn(
+      { hasCode: Boolean(code), hasState: Boolean(state), hasExpectedState: Boolean(expectedState), matches: state === expectedState },
+      "Meta OAuth state/code check failed"
     );
+    const errRes = NextResponse.redirect(
+      `${redirectBase}${nextPath}?error=${encodeURIComponent(reason)}`
+    );
+    errRes.cookies.delete("meta_oauth_state");
+    errRes.cookies.delete("meta_oauth_next");
+    return errRes;
   }
 
   try {
@@ -169,12 +198,7 @@ export async function GET(request: NextRequest) {
       "Meta OAuth connection saved with AES-256 encrypted tokens"
     );
 
-    const nextPath =
-      request.cookies.get("meta_oauth_next")?.value === "/social-audit"
-        ? "/social-audit"
-        : "/mappings";
-
-    const response = NextResponse.redirect(`${env.NEXT_PUBLIC_APP_URL}${nextPath}?connected=1`);
+    const response = NextResponse.redirect(`${redirectBase}${nextPath}?connected=1`);
     response.cookies.delete("meta_oauth_state");
     response.cookies.delete("meta_oauth_next");
     response.cookies.set(META_SESSION_COOKIE, createSessionToken(connection.id), {
@@ -189,7 +213,7 @@ export async function GET(request: NextRequest) {
     logger.error({ err }, "Meta OAuth callback failed");
     const msg = err instanceof Error ? err.message : "OAuth callback failed";
     return NextResponse.redirect(
-      `${env.NEXT_PUBLIC_APP_URL}/mappings?error=${encodeURIComponent(msg)}`
+      `${redirectBase}${nextPath}?error=${encodeURIComponent(msg)}`
     );
   }
 }

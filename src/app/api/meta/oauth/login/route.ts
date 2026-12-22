@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getEnv, requireEnvVar } from "@/lib/env";
 
+export const dynamic = "force-dynamic";
+
 const REQUIRED_SCOPES = [
   "leads_retrieval",
   "pages_show_list",
@@ -25,8 +27,18 @@ export async function GET(request: NextRequest) {
     const env = getEnv();
     const appId = requireEnvVar("META_APP_ID");
     const redirectUri = env.META_OAUTH_REDIRECT_URI;
+    const reqUrl = new URL(request.url);
+    const redirectOrigin = new URL(redirectUri).origin;
+
+    // Ensure state cookie is always set on the exact origin of META_OAUTH_REDIRECT_URI
+    if (reqUrl.origin !== redirectOrigin) {
+      return NextResponse.redirect(
+        `${redirectOrigin}/api/meta/oauth/login${reqUrl.search}`
+      );
+    }
+
     const state = crypto.randomBytes(24).toString("hex");
-    const mode = new URL(request.url).searchParams.get("mode");
+    const mode = reqUrl.searchParams.get("mode");
     const isSocialMode = mode === "social";
 
     const scopes = isSocialMode
@@ -47,7 +59,7 @@ export async function GET(request: NextRequest) {
       sameSite: "lax",
       secure: env.NODE_ENV === "production",
       path: "/",
-      maxAge: 600,
+      maxAge: 1800,
     });
     if (isSocialMode) {
       response.cookies.set("meta_oauth_next", "/social-audit", {
@@ -55,7 +67,7 @@ export async function GET(request: NextRequest) {
         sameSite: "lax",
         secure: env.NODE_ENV === "production",
         path: "/",
-        maxAge: 600,
+        maxAge: 1800,
       });
     } else {
       response.cookies.delete("meta_oauth_next");

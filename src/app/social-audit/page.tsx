@@ -182,6 +182,11 @@ export default function SocialAuditPage() {
         type: "ok",
         text: "Social Audit permissions connected! Click Sync FB & IG Audit to pull posts & insights.",
       });
+    } else if (params.get("error")) {
+      setNotice({
+        type: "err",
+        text: params.get("error") ?? "Meta OAuth failed",
+      });
     }
   }, []);
 
