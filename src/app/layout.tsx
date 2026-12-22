@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/AppShell";
 
-const jakartaSans = Plus_Jakarta_Sans({
+const inter = Inter({
   subsets: ["latin"],
   variable: "--font-sans",
   display: "swap",
@@ -16,9 +16,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Guru Punvaanii LeadCRM | Meta Ads & StrategicERP Hub",
+  title: "LeadFlow by Guru Punvaanii | Meta Ads & StrategicERP",
   description:
-    "Executive Meta Lead Ads ingestion, Form Mapping, StrategicERP sync, Analytics & CAPI CRM feedback platform.",
+    "Centralized Meta Lead Ads ingestion, Form Mapping, StrategicERP sync, Executive Reports & CAPI feedback platform.",
 };
 
 export default function RootLayout({
@@ -27,8 +27,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${jakartaSans.variable} ${jetbrainsMono.variable}`}>
-      <body className="antialiased selection:bg-[#FFF5E8] selection:text-[#B8660C]">
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+      <body className="antialiased selection:bg-[#FFF5E8] selection:text-[#7A5424]">
         <AppShell>{children}</AppShell>
       </body>
     </html>

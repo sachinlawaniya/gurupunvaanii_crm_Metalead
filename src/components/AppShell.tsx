@@ -5,15 +5,19 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  AlertOctagon,
   AlertTriangle,
   BarChart3,
   ChevronRight,
+  ClipboardList,
   FileSpreadsheet,
-  GitMerge,
   LayoutDashboard,
+  Link2,
   LogOut,
   Menu,
   ShieldCheck,
+  TrendingUp,
+  Users,
   X,
 } from "lucide-react";
 
@@ -38,128 +42,186 @@ interface HealthSummary {
   }>;
 }
 
-const PRIMARY_NAV = [
+interface NavItem {
+  href: string;
+  matchPaths?: string[];
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  iconIdleClass: string;
+  iconActiveClass: string;
+}
+
+const WORKSPACE_NAV: NavItem[] = [
   {
     href: "/",
-    label: "Lead Dashboard",
-    sub: "Live funnel & CRM sync",
+    label: "Overview",
     icon: LayoutDashboard,
+    iconIdleClass: "bg-amber-50 text-[#D97D16] ring-1 ring-amber-200/70",
+    iconActiveClass: "bg-[#D97D16] text-white shadow-xs",
+  },
+  {
+    href: "/lead-pipeline",
+    label: "Lead Dashboard",
+    icon: Users,
+    iconIdleClass: "bg-sky-50 text-sky-600 ring-1 ring-sky-200/70",
+    iconActiveClass: "bg-sky-600 text-white shadow-xs",
+  },
+  {
+    href: "/campaign-performance",
+    label: "Campaign Performance",
+    icon: TrendingUp,
+    iconIdleClass: "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70",
+    iconActiveClass: "bg-emerald-600 text-white shadow-xs",
   },
   {
     href: "/form-mapping",
     label: "Form Mapping",
-    sub: "Meta forms → ERP map",
     icon: FileSpreadsheet,
+    iconIdleClass: "bg-violet-50 text-violet-600 ring-1 ring-violet-200/70",
+    iconActiveClass: "bg-violet-600 text-white shadow-xs",
   },
   {
     href: "/reports",
-    label: "Reports & Deck",
-    sub: "Charts, Pivot & exports",
+    label: "Reports",
     icon: BarChart3,
+    iconIdleClass: "bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200/70",
+    iconActiveClass: "bg-indigo-600 text-white shadow-xs",
   },
 ];
 
-const OPS_NAV = [
+const INTEGRATION_NAV: NavItem[] = [
   {
-    href: "/mappings",
-    label: "Meta OAuth & Fields",
-    sub: "Pages, tokens & schema",
-    icon: GitMerge,
+    href: "/connected-apps",
+    matchPaths: ["/connected-apps", "/mappings", "/login"],
+    label: "Connected Apps",
+    icon: Link2,
+    iconIdleClass: "bg-cyan-50 text-cyan-600 ring-1 ring-cyan-200/70",
+    iconActiveClass: "bg-cyan-600 text-white shadow-xs",
   },
   {
-    href: "/monitoring",
-    label: "Logs & Reconciliation",
-    sub: "Webhooks, API & DLQ",
+    href: "/sync-monitor",
+    matchPaths: ["/sync-monitor", "/monitoring"],
+    label: "Sync Monitor",
     icon: Activity,
+    iconIdleClass: "bg-teal-50 text-teal-600 ring-1 ring-teal-200/70",
+    iconActiveClass: "bg-teal-600 text-white shadow-xs",
+  },
+  {
+    href: "/error-queue",
+    label: "Error Queue",
+    icon: AlertOctagon,
+    iconIdleClass: "bg-rose-50 text-rose-600 ring-1 ring-rose-200/70",
+    iconActiveClass: "bg-rose-600 text-white shadow-xs",
+  },
+  {
+    href: "/audit-logs",
+    label: "Audit Logs",
+    icon: ClipboardList,
+    iconIdleClass: "bg-orange-50 text-orange-600 ring-1 ring-orange-200/70",
+    iconActiveClass: "bg-orange-600 text-white shadow-xs",
   },
 ];
 
-const PAGE_TITLES: Record<string, { title: string; badge: string }> = {
-  "/": { title: "Lead Operations Center", badge: "Live Pipeline" },
-  "/form-mapping": { title: "ERP Form Mapping", badge: "Meta → StrategicERP" },
-  "/reports": { title: "Executive Reports & Analytics", badge: "BI & Visual Deck" },
-  "/mappings": { title: "Meta OAuth & Field Mapper", badge: "System Setup" },
-  "/monitoring": { title: "System Health & Logs", badge: "Diagnostics" },
-  "/login": { title: "Meta Business Authentication", badge: "OAuth Vault" },
+const BREADCRUMBS: Record<string, { group: string; page: string }> = {
+  "/": { group: "Workspace", page: "Overview" },
+  "/lead-pipeline": { group: "Workspace", page: "Lead Dashboard" },
+  "/campaign-performance": { group: "Workspace", page: "Campaign Performance" },
+  "/form-mapping": { group: "Workspace", page: "Form Mapping" },
+  "/reports": { group: "Workspace", page: "Reports" },
+  "/connected-apps": { group: "Integration", page: "Connected Apps" },
+  "/mappings": { group: "Integration", page: "Connected Apps" },
+  "/sync-monitor": { group: "Integration", page: "Sync Monitor" },
+  "/monitoring": { group: "Integration", page: "Sync Monitor" },
+  "/error-queue": { group: "Integration", page: "Error Queue" },
+  "/audit-logs": { group: "Integration", page: "Audit Logs" },
+  "/login": { group: "Integration", page: "Meta Authentication" },
 };
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [lastSyncLabel, setLastSyncLabel] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     fetch("/api/meta/health")
-      .then((res) => res.json())
-      .then((data: HealthSummary) => {
-        if (active) setHealth(data);
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: HealthSummary | null) => {
+        if (active && data) {
+          setHealth(data);
+        }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       active = false;
     };
   }, [pathname]);
 
   useEffect(() => {
+    const onUpdated = (ev: Event) => {
+      const custom = ev as CustomEvent<{ at?: string }>;
+      if (custom.detail?.at) {
+        setLastSyncLabel(custom.detail.at);
+      } else {
+        setLastSyncLabel(
+          new Date().toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          })
+        );
+      }
+    };
+    window.addEventListener("leadflow:updated", onUpdated);
+    return () => window.removeEventListener("leadflow:updated", onUpdated);
+  }, []);
+
+  useEffect(() => {
     setMobileNavOpen(false);
   }, [pathname]);
 
   const primaryConn = health?.loggedInUser ?? health?.connections?.[0];
-  const isHealthy = health?.metaConnected && primaryConn?.healthStatus !== "EXPIRING_SOON";
-  const pageMeta = PAGE_TITLES[pathname] ?? { title: "LeadCRM Workspace", badge: "CRM" };
+  const tokenHealthy =
+    Boolean(health?.metaConnected) &&
+    primaryConn?.healthStatus === "HEALTHY";
+  const dbUp = health?.services?.database === "UP";
+  const crumb = BREADCRUMBS[pathname] ?? { group: "Workspace", page: "LeadFlow" };
 
   const handleLogout = async () => {
     await fetch("/api/meta/oauth/logout", { method: "POST" });
-    window.location.href = "/mappings";
+    window.location.href = "/connected-apps";
   };
 
-  const renderNavSection = (
-    heading: string,
-    items: Array<{
-      href: string;
-      label: string;
-      sub: string;
-      icon: React.ComponentType<{ className?: string }>;
-    }>
-  ) => (
+  const renderNavSection = (heading: string, items: NavItem[]) => (
     <div className="space-y-1">
-      <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-[#8C8474]">
+      <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#666A6E]">
         {heading}
       </div>
       {items.map((item) => {
         const Icon = item.icon;
-        const active = pathname === item.href;
+        const active = item.matchPaths
+          ? item.matchPaths.includes(pathname)
+          : pathname === item.href;
         return (
           <Link
             key={item.href}
             href={item.href}
-            className={`group flex items-center justify-between rounded-xl px-3 py-2.5 transition-all ${
-              active
-                ? "border border-[#F0CFA3] bg-[#FFF5E8] shadow-[0_1px_2px_rgba(217,125,22,0.08)]"
-                : "border border-transparent hover:bg-[#F4F1EA]"
-            }`}
+            className={`group flex items-center justify-between rounded-[10px] border px-3 py-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D97D16] ${active
+                ? "border-[#F0CFA3] bg-[#FFF5E8] font-semibold text-[#B8660C] shadow-[0_1px_2px_rgba(217,125,22,0.08)]"
+                : "border-transparent text-[#666A6E] hover:bg-[#F4F1EA] hover:text-[#2E3133]"
+              }`}
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                  active
-                    ? "bg-[#D97D16] text-white shadow-xs"
-                    : "bg-[#F4EFE4] text-[#585C60] group-hover:bg-[#EAE3D2] group-hover:text-[#2E3133]"
-                }`}
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all ${active
+                    ? item.iconActiveClass
+                    : `${item.iconIdleClass} group-hover:scale-105`
+                  }`}
               >
                 <Icon className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div
-                  className={`truncate text-xs font-semibold ${
-                    active ? "text-[#B8660C]" : "text-[#2E3133]"
-                  }`}
-                >
-                  {item.label}
-                </div>
-                <div className="truncate text-[10px] text-[#787D82]">{item.sub}</div>
-              </div>
+              </span>
+              <span className="truncate">{item.label}</span>
             </div>
             {active && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#D97D16]" />}
           </Link>
@@ -172,17 +234,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex h-full flex-col justify-between bg-white">
       <div>
         {/* Brand Header */}
-        <div className="border-b border-[#E5E0D5] px-4 py-4">
+        <div className="border-b border-[#E5E0D5] px-4 py-3.5">
           <Link href="/" className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {/* eslint-disable-next-line @next/next/img-element */}
             <img
               src="/images/guru-punvaanii-logo.png"
               alt="Guru Punvaanii - Fair Policy | Fair Property"
-              className="h-10 w-auto object-contain"
+              width={280}
+              height={163}
+              className="h-14 w-auto shrink-0 object-contain"
             />
-            <div className="border-l border-[#E5E0D5] pl-3">
+            <div className="min-w-0 border-l border-[#E5E0D5] pl-3">
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#B6893B]">
-                LeadCRM Hub
+                LeadFlow
               </div>
               <div className="text-[10px] font-medium text-[#666A6E]">
                 Meta &amp; StrategicERP
@@ -192,58 +256,66 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Navigation Links */}
-        <nav className="space-y-5 px-3 py-5">
-          {renderNavSection("Workspace", PRIMARY_NAV)}
-          {renderNavSection("Integrations & Ops", OPS_NAV)}
+        <nav aria-label="Primary navigation" className="space-y-6 px-3 py-5">
+          {renderNavSection("Workspace", WORKSPACE_NAV)}
+          {renderNavSection("Integration", INTEGRATION_NAV)}
         </nav>
       </div>
 
-      {/* Bottom Connection & Status Card */}
+      {/* Sidebar Footer: Profile & Token Health (never exposes raw token) */}
       <div className="border-t border-[#E5E0D5] bg-[#FAF8F3] p-3.5 space-y-2.5">
-        {health && (
+        {health ? (
           <Link
-            href={health.metaConnected ? "/mappings" : "/login"}
-            className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-xs transition-colors ${
-              isHealthy
-                ? "border-emerald-200 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-50"
-                : "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C] hover:bg-[#FDE6C4]"
-            }`}
+            href={health.metaConnected ? "/connected-apps" : "/login"}
+            className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-xs transition-colors ${tokenHealthy
+                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
+                : health.metaConnected
+                  ? "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C] hover:bg-[#FDE6C4]"
+                  : "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6]"
+              }`}
           >
-            {isHealthy ? (
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" />
+            {tokenHealthy ? (
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
             ) : (
-              <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97D16]" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             )}
             <div className="min-w-0 flex-1">
-              <div className="truncate font-semibold">
+              <div className="truncate font-semibold text-[#2E3133]">
                 {!health.metaConnected
-                  ? "Connect Facebook"
-                  : primaryConn?.metaUserName ?? "Meta Connected"}
+                  ? "Connect Meta Business"
+                  : primaryConn?.metaUserName ?? "Meta Account"}
               </div>
-              <div className="text-[10px] opacity-80">
-                {health.metaConnected && primaryConn?.daysRemaining !== null
-                  ? `Token valid • ${primaryConn?.daysRemaining}d left`
-                  : health.metaConnected
-                    ? `Status: ${primaryConn?.healthStatus ?? "Active"}`
-                    : "Click to authorize"}
+              <div className="mt-0.5 text-[11px]">
+                {!health.metaConnected
+                  ? "Authorization required"
+                  : primaryConn?.daysRemaining !== null
+                    ? `${primaryConn?.healthStatus ?? "TOKEN"} • ${primaryConn?.daysRemaining}d left`
+                    : `Token: ${primaryConn?.healthStatus ?? "Stored"}`}
+              </div>
+              <div className="mt-0.5 text-[10px] text-[#666A6E]">
+                {health.metaConnected
+                  ? "Open Connected Apps to verify API"
+                  : "Sign in via Facebook OAuth"}
               </div>
             </div>
           </Link>
+        ) : (
+          <div className="h-16 animate-pulse rounded-xl border border-[#E5E0D5] bg-white" />
         )}
 
-        <div className="flex items-center justify-between px-1 text-[10px] text-[#6B7075]">
-          <span className="inline-flex items-center gap-1.5">
+        <div className="flex items-center justify-between px-1 text-[11px] text-[#666A6E]">
+          <span className="inline-flex items-center gap-1.5 font-medium">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                health?.services?.database === "UP" ? "bg-emerald-500" : "bg-[#D97D16]"
-              }`}
+              className={`h-2 w-2 rounded-full ${dbUp ? "bg-[#059669]" : health ? "bg-[#E11D48]" : "bg-[#666A6E]"
+                }`}
             />
-            DB: {health?.services?.database ?? "..."}
+            DB: {health?.services?.database ?? "Checking"}
           </span>
           {health?.loggedInUser && (
             <button
+              type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1 font-semibold text-[#585C60] hover:text-[#D97D16]"
+              className="inline-flex items-center gap-1 font-semibold text-[#666A6E] hover:text-[#2E3133]"
             >
               <LogOut className="h-3 w-3" />
               Switch
@@ -256,8 +328,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-[#F9F8F6] text-[#2E3133] lg:flex">
-      {/* Desktop Fixed Left Sidebar */}
-      <aside className="no-print hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:block lg:w-64 lg:border-r lg:border-[#E5E0D5]">
+      {/* Desktop Fixed Left Sidebar (272px) */}
+      <aside className="no-print hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:block lg:w-[272px] lg:border-r lg:border-[#E5E0D5]">
         {sidebarContent}
       </aside>
 
@@ -268,12 +340,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="fixed inset-0 bg-[#2E3133]/40 backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
           />
-          <div className="relative z-10 h-full w-72 border-r border-[#E5E0D5] bg-white shadow-2xl">
+          <div className="relative z-10 h-full w-72 border-r border-[#E5E0D5] bg-white shadow-xl">
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Close navigation"
-              className="absolute right-3 top-4 rounded-lg p-1.5 text-[#585C60] hover:bg-[#F4F1EA]"
+              className="absolute right-3 top-4 rounded-lg p-1.5 text-[#666A6E] hover:bg-[#F9F8F6] hover:text-[#2E3133]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -282,56 +354,59 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="flex min-h-screen flex-1 flex-col lg:pl-64">
-        {/* Slim Executive Top Bar */}
-        <header className="no-print sticky top-0 z-30 border-b border-[#E5E0D5] bg-white/90 backdrop-blur-md">
+      {/* Main Workspace Area */}
+      <div className="flex min-h-screen flex-1 flex-col lg:pl-[272px]">
+        {/* Top Context Header */}
+        <header className="no-print sticky top-0 z-30 border-b border-[#E5E0D5] bg-white">
           <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 aria-label="Open navigation"
-                className="rounded-lg border border-[#DCD6CA] bg-white p-1.5 text-[#2E3133] hover:bg-[#F4F1EA] lg:hidden"
+                className="rounded-lg border border-[#E5E0D5] bg-white p-1.5 text-[#2E3133] hover:bg-[#F9F8F6] lg:hidden"
               >
                 <Menu className="h-4 w-4" />
               </button>
-              <div className="flex items-center gap-2.5">
-                <span className="text-sm font-semibold text-[#2E3133]">{pageMeta.title}</span>
-                <span className="hidden rounded-full border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-0.5 text-[10px] font-semibold text-[#B8660C] sm:inline-flex">
-                  {pageMeta.badge}
-                </span>
-              </div>
+              <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs">
+                <span className="font-medium text-[#666A6E]">{crumb.group}</span>
+                <span className="text-[#666A6E]">/</span>
+                <span className="truncate font-semibold text-[#2E3133]">{crumb.page}</span>
+              </nav>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              <Link
-                href="/reports"
-                className="hidden items-center gap-1.5 rounded-lg border border-[#DCD6CA] bg-[#FAF8F3] px-3 py-1.5 text-xs font-semibold text-[#2E3133] transition-colors hover:border-[#D97D16] hover:bg-[#FFF5E8] hover:text-[#B8660C] sm:inline-flex"
-              >
-                <BarChart3 className="h-3.5 w-3.5 text-[#D97D16]" />
-                Executive Reports
-              </Link>
-              {health && (
-                <Link
-                  href={health.metaConnected ? "/mappings" : "/login"}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                    isHealthy
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+            <div className="flex items-center gap-3">
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${dbUp && health?.metaConnected
+                    ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
+                    : health && !dbUp
+                      ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
+                      : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]"
                   }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      isHealthy ? "bg-emerald-600" : "bg-[#D97D16]"
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${dbUp && health?.metaConnected
+                      ? "bg-[#059669]"
+                      : health && !dbUp
+                        ? "bg-[#E11D48]"
+                        : "bg-[#666A6E]"
                     }`}
-                  />
-                  <span className="hidden sm:inline">
-                    {health.metaConnected
-                      ? primaryConn?.metaUserName ?? "Meta Active"
-                      : "Connect Meta"}
-                  </span>
-                </Link>
+                />
+                <span>
+                  {!health
+                    ? "Checking status"
+                    : !dbUp
+                      ? "Database unreachable"
+                      : health.metaConnected
+                        ? "Sync connected"
+                        : "Meta disconnected"}
+                </span>
+              </div>
+
+              {lastSyncLabel && (
+                <span className="hidden text-xs font-medium text-[#666A6E] tabular-nums sm:inline">
+                  Updated {lastSyncLabel}
+                </span>
               )}
             </div>
           </div>

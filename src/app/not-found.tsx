@@ -7,9 +7,9 @@ export default function NotFound() {
       <p className="text-sm text-[#666A6E]">The requested view does not exist.</p>
       <Link
         href="/"
-        className="rounded-lg bg-[#D97D16] px-4 py-2 text-sm font-medium text-white hover:bg-[#B8660C]"
+        className="rounded-lg bg-[#D97D16] px-4 py-2 text-sm font-semibold text-white hover:bg-[#B8660C]"
       >
-        Back to Dashboard
+        Back to Overview
       </Link>
     </div>
   );

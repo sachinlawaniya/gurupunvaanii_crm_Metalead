@@ -444,13 +444,10 @@ export default function FormMappingPage() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <FileSpreadsheet className="h-5 w-5 text-[#D97D16]" />
-            <h1 className="text-2xl font-bold tracking-tight text-[#2E3133]">
-              Form Mapping (Meta → ERP)
-            </h1>
-          </div>
-          <p className="mt-0.5 text-sm text-[#666A6E]">
+          <h1 className="text-[28px] font-bold tracking-tight text-[#2E3133] sm:text-[30px]">
+            Form Mapping (Meta → ERP)
+          </h1>
+          <p className="mt-1 text-sm text-[#666A6E]">
             All Meta Lead Forms auto-sync in latest-first order. Map each form&apos;s exact{" "}
             <strong className="text-[#2E3133]">Project Name</strong>,{" "}
             <strong className="text-[#2E3133]">ERP Source</strong>,{" "}
@@ -463,7 +460,7 @@ export default function FormMappingPage() {
           <button
             type="button"
             onClick={() => setShowManageProjects((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD6CA] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F3F0E8]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6]"
           >
             <FolderPlus className="h-3.5 w-3.5 text-[#D97D16]" />
             + Add / Manage Projects ({projectSuggestions.length})
@@ -497,7 +494,7 @@ export default function FormMappingPage() {
                 setShowManageProjects(false);
                 setPendingProjectRowId(null);
               }}
-              className="rounded p-1 text-[#666A6E] hover:bg-[#EFECE4]"
+              className="rounded p-1 text-[#666A6E] hover:bg-[#F9F8F6]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -509,7 +506,7 @@ export default function FormMappingPage() {
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
               placeholder="Enter new Project Name (e.g. Guru Punvaanii Enclave)..."
-              className="min-w-[260px] flex-1 rounded-lg border border-[#DCD6CA] bg-white px-3 py-2 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+              className="min-w-[260px] flex-1 rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
             />
             <button
               type="submit"
@@ -533,7 +530,7 @@ export default function FormMappingPage() {
                     type="button"
                     onClick={() => void handleDeleteProject(p)}
                     title={`Remove ${p.name}`}
-                    className="rounded-full p-0.5 text-[#787D82] hover:bg-rose-50 hover:text-rose-600"
+                    className="rounded-full p-0.5 text-[#666A6E] hover:bg-[#FFF1F2] hover:text-[#E11D48]"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -548,7 +545,7 @@ export default function FormMappingPage() {
         <div
           className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium ${
             banner.type === "warn"
-              ? "border-rose-200 bg-rose-50 text-rose-700"
+              ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
               : "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
           }`}
         >
@@ -574,7 +571,7 @@ export default function FormMappingPage() {
         >
           <div className="text-xs font-semibold text-[#666A6E]">Total Meta Forms</div>
           <div className="mt-1.5 text-2xl font-bold text-[#2E3133] tabular-nums">{stats.total}</div>
-          <div className="mt-1 text-xs text-[#787D82]">Latest Meta forms on top</div>
+          <div className="mt-1 text-xs text-[#666A6E]">Latest Meta forms on top</div>
         </button>
 
         <button
@@ -582,13 +579,13 @@ export default function FormMappingPage() {
           onClick={() => setStatusFilter(statusFilter === "MAPPED" ? "ALL" : "MAPPED")}
           className={`gp-card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
             statusFilter === "MAPPED"
-              ? "!border-emerald-500 !bg-emerald-50 ring-2 ring-emerald-500/20"
+              ? "!border-emerald-500 !bg-[#ECFDF5] ring-2 ring-emerald-500/20"
               : "hover:border-emerald-300"
           }`}
         >
-          <div className="text-xs font-semibold text-emerald-700">ERP Mapped</div>
-          <div className="mt-1.5 text-2xl font-bold text-emerald-700 tabular-nums">{stats.mapped}</div>
-          <div className="mt-1 text-xs text-[#787D82]">Ready for ERP lead insert</div>
+          <div className="text-xs font-semibold text-[#059669]">ERP Mapped</div>
+          <div className="mt-1.5 text-2xl font-bold text-[#059669] tabular-nums">{stats.mapped}</div>
+          <div className="mt-1 text-xs text-[#666A6E]">Ready for ERP lead insert</div>
         </button>
 
         <button
@@ -602,13 +599,13 @@ export default function FormMappingPage() {
         >
           <div className="text-xs font-semibold text-[#B8660C]">Pending ERP Mapping</div>
           <div className="mt-1.5 text-2xl font-bold text-[#D97D16] tabular-nums">{stats.pending}</div>
-          <div className="mt-1 text-xs text-[#787D82]">Click to filter unmapped forms</div>
+          <div className="mt-1 text-xs text-[#666A6E]">Click to filter unmapped forms</div>
         </button>
 
         <div className="gp-card !border-[#A7F3D0] !bg-[#ECFDF5] p-4 text-left">
-          <div className="text-xs font-semibold text-emerald-800">Auto-Send to ERP ON</div>
-          <div className="mt-1.5 text-2xl font-bold text-emerald-800 tabular-nums">{stats.erpActive}</div>
-          <div className="mt-1 text-xs text-emerald-700">Only ON forms sync to ERP</div>
+          <div className="text-xs font-semibold text-[#059669]">Auto-Send to ERP ON</div>
+          <div className="mt-1.5 text-2xl font-bold text-[#059669] tabular-nums">{stats.erpActive}</div>
+          <div className="mt-1 text-xs text-[#059669]">Only ON forms sync to ERP</div>
         </div>
       </div>
 
@@ -616,13 +613,13 @@ export default function FormMappingPage() {
       <div className="gp-card p-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <div className="relative min-w-[260px] flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#787D82]" />
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#666A6E]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search form name, form ID, project name, ERP source name..."
-              className="w-full rounded-lg border border-[#DCD6CA] bg-white py-2 pl-9 pr-3 text-sm text-[#2E3133] placeholder-[#948B7B] focus:border-[#D97D16] focus:outline-none"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-white py-2 pl-9 pr-3 text-sm text-[#2E3133] placeholder-[#666A6E] focus:border-[#D97D16] focus:outline-none"
             />
           </div>
 
@@ -635,7 +632,7 @@ export default function FormMappingPage() {
                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   statusFilter === tab
                     ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C]"
-                    : "border-[#DCD6CA] bg-[#F9F8F6] text-[#585C60] hover:bg-[#EFECE4]"
+                    : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E] hover:bg-[#F9F8F6]"
                 }`}
               >
                 {tab === "ALL" ? "All Forms" : tab === "PENDING" ? "Pending" : "Mapped"}
@@ -648,7 +645,7 @@ export default function FormMappingPage() {
                 disabled={!canScrollLeft}
                 onClick={() => scrollHorizontally(-320)}
                 title="Scroll table left"
-                className="inline-flex items-center gap-0.5 rounded-lg border border-[#DCD6CA] bg-[#F9F8F6] px-2.5 py-1.5 text-xs font-semibold text-[#2E3133] hover:bg-[#EFECE4] disabled:opacity-40"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-[#E5E0D5] bg-[#F9F8F6] px-2.5 py-1.5 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-40"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 Left
@@ -658,7 +655,7 @@ export default function FormMappingPage() {
                 disabled={!canScrollRight}
                 onClick={() => scrollHorizontally(320)}
                 title="Scroll table right (Send to ERP & Save)"
-                className="inline-flex items-center gap-0.5 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1.5 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:border-[#DCD6CA] disabled:bg-[#F9F8F6] disabled:text-[#787D82] disabled:opacity-40"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1.5 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:border-[#E5E0D5] disabled:bg-[#F9F8F6] disabled:text-[#666A6E] disabled:opacity-40"
               >
                 Right
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -671,7 +668,7 @@ export default function FormMappingPage() {
         <div
           ref={topScrollRef}
           onScroll={handleTopScroll}
-          className="erp-scroll mb-2 overflow-x-auto rounded border border-[#EAE6DC] bg-[#F9F8F6]"
+          className="erp-scroll mb-2 overflow-x-auto rounded border border-[#E5E0D5] bg-[#F9F8F6]"
           aria-label="Top horizontal table scrollbar"
         >
           <div style={{ width: `${tableScrollWidth}px`, height: "1px" }} />
@@ -681,7 +678,7 @@ export default function FormMappingPage() {
         <div
           ref={tableScrollRef}
           onScroll={handleTableScroll}
-          className="erp-scroll max-h-[68vh] overflow-auto rounded-lg border border-[#EAE6DC]"
+          className="erp-scroll max-h-[68vh] overflow-auto rounded-lg border border-[#E5E0D5]"
         >
           <table ref={tableRef} className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E] shadow-2xs">
@@ -695,16 +692,16 @@ export default function FormMappingPage() {
                 <th className="min-w-[150px] px-3 py-2.5 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EAE6DC]">
+            <tbody className="divide-y divide-[#E5E0D5]">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-[#787D82]">
+                  <td colSpan={7} className="py-10 text-center text-sm text-[#666A6E]">
                     Syncing and loading Meta forms...
                   </td>
                 </tr>
               ) : filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-[#787D82]">
+                  <td colSpan={7} className="py-10 text-center text-sm text-[#666A6E]">
                     No forms match your filter.
                   </td>
                 </tr>
@@ -736,7 +733,7 @@ export default function FormMappingPage() {
                             {row.formName ?? `Form ${row.formId}`}
                           </div>
                           {mapped ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#059669]">
                               <CheckCircle2 className="h-3 w-3" />
                               Mapped
                             </span>
@@ -747,10 +744,10 @@ export default function FormMappingPage() {
                             </span>
                           )}
                         </div>
-                        <div className="mt-1 font-mono text-[11px] text-[#787D82]">
+                        <div className="mt-1 font-mono text-[11px] text-[#666A6E]">
                           ID: {row.formId}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-[#6B7075]">
+                        <div className="mt-0.5 text-[11px] text-[#666A6E]">
                           {row.formCreatedTime
                             ? `Meta Created: ${new Date(row.formCreatedTime).toLocaleString("en-IN", {
                                 day: "2-digit",
@@ -778,7 +775,7 @@ export default function FormMappingPage() {
                             }
                             updateDraft(row.formId, { projectName: e.target.value });
                           }}
-                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                          className="w-full rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
                         >
                           <option value="">Select Project...</option>
                           {projectSuggestions.map((proj) => (
@@ -799,7 +796,7 @@ export default function FormMappingPage() {
                             updateDraft(row.formId, { erpSource: e.target.value })
                           }
                           placeholder="e.g. Digital Marketing"
-                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                          className="w-full rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
                         />
                       </td>
 
@@ -811,7 +808,7 @@ export default function FormMappingPage() {
                             updateDraft(row.formId, { erpSourceName: e.target.value })
                           }
                           placeholder="e.g. Meta_EKA_Static_Dec_14"
-                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                          className="w-full rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
                         />
                       </td>
 
@@ -823,7 +820,7 @@ export default function FormMappingPage() {
                             updateDraft(row.formId, { erpSourceDescription: e.target.value })
                           }
                           placeholder="e.g. EKA | Static | Dec | 14@F@FACEBOOK"
-                          className="w-full rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                          className="w-full rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
                         />
                       </td>
 
@@ -835,13 +832,13 @@ export default function FormMappingPage() {
                           }
                           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                             draft.erpEnabled
-                              ? "border-[#A7F3D0] bg-[#ECFDF5] text-emerald-800 hover:bg-emerald-100"
-                              : "border-[#DCD6CA] bg-[#F4F1EA] text-[#666A6E] hover:bg-[#EAE6DC]"
+                              ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-emerald-100"
+                              : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E] hover:bg-[#E5E0D5]"
                           }`}
                         >
                           <span
                             className={`h-2 w-2 rounded-full ${
-                              draft.erpEnabled ? "bg-emerald-600" : "bg-[#948B7B]"
+                              draft.erpEnabled ? "bg-[#059669]" : "bg-[#666A6E]"
                             }`}
                           />
                           {draft.erpEnabled ? "ON" : "OFF"}
@@ -855,7 +852,7 @@ export default function FormMappingPage() {
                               type="button"
                               onClick={() => handleAutoFill(row)}
                               title="Auto-suggest from Meta Form Name"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#F0CFA3] bg-[#FFF6E9] px-2 py-1.5 text-[11px] font-medium text-[#B8660C] hover:bg-[#FDE6C4]"
+                              className="inline-flex items-center gap-1 rounded-md border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-1.5 text-[11px] font-medium text-[#B8660C] hover:bg-[#FDE6C4]"
                             >
                               <Sparkles className="h-3 w-3" />
                               Suggest
@@ -867,10 +864,10 @@ export default function FormMappingPage() {
                             onClick={() => void handleSaveRow(row)}
                             className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
                               savedFlashId === row.formId
-                                ? "bg-emerald-600 text-white"
+                                ? "bg-[#059669] text-white"
                                 : dirty || !mapped
                                   ? "bg-[#D97D16] text-white hover:bg-[#B8660C]"
-                                  : "border border-[#DCD6CA] bg-white text-[#2E3133] hover:bg-[#F3F0E8]"
+                                  : "border border-[#E5E0D5] bg-white text-[#2E3133] hover:bg-[#F9F8F6]"
                             }`}
                           >
                             <Save className="h-3 w-3" />

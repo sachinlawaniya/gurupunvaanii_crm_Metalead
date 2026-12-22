@@ -8,6 +8,7 @@ import { deliverErpSyncForLead } from "@/lib/erp-sync";
 
 const resyncSchema = z.object({
   target: z.enum(["ERP", "CAPI", "BOTH"]).default("BOTH"),
+  force: z.boolean().default(false),
 });
 
 export async function POST(
@@ -26,12 +27,16 @@ export async function POST(
     return NextResponse.json({ error: "Lead not found" }, { status: 404 });
   }
 
-  const { target } = parsed.data;
+  const { target, force } = parsed.data;
   const queued: string[] = [];
   const errors: string[] = [];
   const redisUp = await pingRedisOnce();
 
-  if (target === "ERP" || target === "BOTH") {
+  const shouldRunErp =
+    (target === "ERP" || target === "BOTH") &&
+    (force || lead.erpSyncStatus !== "SYNCED");
+
+  if (shouldRunErp) {
     await prisma.lead.update({
       where: { id: lead.id },
       data: { erpSyncStatus: "PENDING", erpInDlq: false, erpLastError: null },
@@ -52,37 +57,43 @@ export async function POST(
       else if (res.skipped) errors.push("ERP skipped: form ERP push is OFF.");
       else if (res.error) errors.push(res.error);
     }
+  } else if (target === "ERP" && lead.erpSyncStatus === "SYNCED" && !force) {
+    queued.push("ERP (already synced — skipped duplicate)");
   }
 
   if (
     (target === "CAPI" || target === "BOTH") &&
     (lead.status === "QUALIFIED" || lead.status === "CONVERTED")
   ) {
-    await prisma.lead.update({
-      where: { id: lead.id },
-      data: { capiSyncStatus: "PENDING", capiInDlq: false, capiLastError: null },
-    });
-    if (redisUp) {
-      await enqueueCapiSync({
-        leadId: lead.id,
-        leadgenId: lead.leadgenId,
-        status: lead.status,
-        isManualRetry: true,
+    if (force || lead.capiSyncStatus !== "SYNCED") {
+      await prisma.lead.update({
+        where: { id: lead.id },
+        data: { capiSyncStatus: "PENDING", capiInDlq: false, capiLastError: null },
       });
-      queued.push("CAPI");
-    } else {
-      try {
-        const res = await deliverCapiEventForLead({
+      if (redisUp) {
+        await enqueueCapiSync({
           leadId: lead.id,
           leadgenId: lead.leadgenId,
           status: lead.status,
-          source: "DASHBOARD",
+          isManualRetry: true,
         });
-        if (res.synced) queued.push("CAPI (direct)");
-        if (res.error) errors.push(res.error);
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : "Direct CAPI failed");
+        queued.push("CAPI");
+      } else {
+        try {
+          const res = await deliverCapiEventForLead({
+            leadId: lead.id,
+            leadgenId: lead.leadgenId,
+            status: lead.status,
+            source: "DASHBOARD",
+          });
+          if (res.synced) queued.push("CAPI (direct)");
+          if (res.error) errors.push(res.error);
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : "Direct CAPI failed");
+        }
       }
+    } else if (target === "CAPI") {
+      queued.push("CAPI (already sent — skipped duplicate)");
     }
   }
 

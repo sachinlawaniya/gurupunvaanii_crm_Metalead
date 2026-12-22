@@ -547,14 +547,19 @@ export default function ReportsPage() {
       {/* Header */}
       <div className="no-print flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <BarChart3 className="h-5 w-5 text-[#D97D16]" />
-            <h1 className="text-2xl font-bold tracking-tight text-[#2E3133]">
-              Reports &amp; Analytics Hub
-            </h1>
-          </div>
-          <p className="mt-0.5 text-sm text-[#666A6E]">
-            Project performance, Funnel TAT, Budget intent, StrategicERP delivery, Meta CAPI signals, and Lead arrival analytics.
+          <h1 className="text-[28px] font-bold tracking-tight text-[#2E3133] sm:text-[30px]">
+            Reports
+          </h1>
+          <p className="mt-1 text-sm text-[#666A6E]">
+            Executive reports, visual charts, pivot tables, and CSV exports • Scope:{" "}
+            <strong className="text-[#2E3133]">
+              {projectName || "All Projects"} •{" "}
+              {datePreset === "ALL"
+                ? "All Time"
+                : datePreset === "CUSTOM"
+                  ? `${startDate || "..."} to ${endDate || "..."}`
+                  : datePreset}
+            </strong>
           </p>
         </div>
 
@@ -584,7 +589,7 @@ export default function ReportsPage() {
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD6CA] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F3F0E8]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6]"
             >
               <Printer className="h-3.5 w-3.5" />
               Print / PDF
@@ -614,7 +619,7 @@ export default function ReportsPage() {
       {/* Global Filters */}
       <div className="no-print gp-card p-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#585C60]">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#666A6E]">
             <Filter className="h-3.5 w-3.5 text-[#D97D16]" />
             Filters:
           </div>
@@ -626,7 +631,7 @@ export default function ReportsPage() {
                 e.target.value as "ALL" | "TODAY" | "YESTERDAY" | "7D" | "30D" | "CUSTOM"
               )
             }
-            className="rounded-lg border border-[#DCD6CA] bg-white px-3 py-1.5 text-xs font-medium text-[#2E3133]"
+            className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs font-medium text-[#2E3133]"
           >
             <option value="ALL">All Dates</option>
             <option value="TODAY">Today</option>
@@ -644,9 +649,9 @@ export default function ReportsPage() {
                 setDatePreset("CUSTOM");
                 setStartDate(e.target.value);
               }}
-              className="rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
+              className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
             />
-            <span className="text-xs text-[#787D82]">to</span>
+            <span className="text-xs text-[#666A6E]">to</span>
             <input
               type="date"
               value={endDate}
@@ -654,14 +659,14 @@ export default function ReportsPage() {
                 setDatePreset("CUSTOM");
                 setEndDate(e.target.value);
               }}
-              className="rounded-lg border border-[#DCD6CA] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
+              className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
             />
           </div>
 
           <select
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
-            className="rounded-lg border border-[#DCD6CA] bg-white px-3 py-1.5 text-xs font-medium text-[#2E3133]"
+            className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs font-medium text-[#2E3133]"
           >
             <option value="">All Projects</option>
             {(data?.availableProjects ?? []).map((p) => (
@@ -673,13 +678,13 @@ export default function ReportsPage() {
           </select>
 
           <div className="relative min-w-[200px] flex-1">
-            <Search className="absolute left-3 top-2 h-3.5 w-3.5 text-[#787D82]" />
+            <Search className="absolute left-3 top-2 h-3.5 w-3.5 text-[#666A6E]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter rows in active report..."
-              className="w-full rounded-lg border border-[#DCD6CA] bg-white py-1.5 pl-8 pr-3 text-xs text-[#2E3133] placeholder-[#948B7B] focus:border-[#D97D16] focus:outline-none"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-white py-1.5 pl-8 pr-3 text-xs text-[#2E3133] placeholder-[#666A6E] focus:border-[#D97D16] focus:outline-none"
             />
           </div>
         </div>
@@ -699,10 +704,10 @@ export default function ReportsPage() {
                 className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
                   active
                     ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C] shadow-xs"
-                    : "border-[#E5E0D5] bg-white text-[#585C60] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+                    : "border-[#E5E0D5] bg-white text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${active ? "text-[#D97D16]" : "text-[#787D82]"}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${active ? "text-[#D97D16]" : "text-[#666A6E]"}`} />
                 <span className="truncate">{tab.label}</span>
               </button>
             );
@@ -711,13 +716,13 @@ export default function ReportsPage() {
       )}
 
       {error && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <div className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-sm text-[#E11D48]">
           {error}
         </div>
       )}
 
       {loading && !data ? (
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-12 text-center text-sm text-[#787D82]">
+        <div className="rounded-xl border border-[#E5E0D5] bg-white p-12 text-center text-sm text-[#666A6E]">
           Generating reports from live database...
         </div>
       ) : !data ? null : presentationMode ? (
@@ -727,7 +732,7 @@ export default function ReportsPage() {
             <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
               <div className="text-xs font-medium text-[#666A6E]">Total Leads</div>
               <div className="mt-1 text-2xl font-bold text-[#2E3133]">{data.funnelTat.total}</div>
-              <div className="mt-1 text-xs text-[#787D82]">
+              <div className="mt-1 text-xs text-[#666A6E]">
                 Across {data.pivotMatrix.projects.length} project(s)
               </div>
             </div>
@@ -736,16 +741,16 @@ export default function ReportsPage() {
               <div className="mt-1 text-2xl font-bold text-[#D97D16]">
                 {data.funnelTat.qualified + data.funnelTat.converted}
               </div>
-              <div className="mt-1 text-xs text-[#787D82]">
+              <div className="mt-1 text-xs text-[#666A6E]">
                 {data.funnelTat.total > 0
                   ? `${Math.round(((data.funnelTat.qualified + data.funnelTat.converted) / data.funnelTat.total) * 100)}% qualification rate`
                   : "0% qualification rate"}
               </div>
             </div>
             <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 shadow-xs">
-              <div className="text-xs font-medium text-emerald-800">ERP Synced</div>
-              <div className="mt-1 text-2xl font-bold text-emerald-800">{data.erpAudit.synced}</div>
-              <div className="mt-1 text-xs text-emerald-700">
+              <div className="text-xs font-medium text-[#059669]">ERP Synced</div>
+              <div className="mt-1 text-2xl font-bold text-[#059669]">{data.erpAudit.synced}</div>
+              <div className="mt-1 text-xs text-[#059669]">
                 Skipped: {data.erpAudit.skipped} | Failed: {data.erpAudit.failed}
               </div>
             </div>
@@ -754,7 +759,7 @@ export default function ReportsPage() {
               <div className="mt-1 text-2xl font-bold text-[#2E3133]">
                 {data.arrivalPattern.peakHourLabel}
               </div>
-              <div className="mt-1 text-xs text-[#787D82]">
+              <div className="mt-1 text-xs text-[#666A6E]">
                 Top Day: {data.arrivalPattern.peakWeekdayLabel}
               </div>
             </div>
@@ -778,7 +783,7 @@ export default function ReportsPage() {
               subtitle="RAW vs Qualified vs Converted vs Disqualified"
               centerLabel="Pipeline"
               slices={[
-                { label: "RAW", value: data.funnelTat.raw, color: "#B6893B" },
+                { label: "RAW", value: data.funnelTat.raw, color: "#D97D16" },
                 { label: "QUALIFIED", value: data.funnelTat.qualified, color: "#D97D16" },
                 { label: "CONVERTED", value: data.funnelTat.converted, color: "#059669" },
                 { label: "DISQUALIFIED", value: data.funnelTat.disqualified, color: "#94A3B8" },
@@ -807,14 +812,14 @@ export default function ReportsPage() {
             />
 
             <div className="relative">
-              <div className="absolute right-4 top-4 z-10 inline-flex rounded-lg border border-[#DCD6CA] bg-[#F9F8F6] p-0.5 text-[11px] font-semibold">
+              <div className="absolute right-4 top-4 z-10 inline-flex rounded-lg border border-[#E5E0D5] bg-[#F9F8F6] p-0.5 text-[11px] font-semibold">
                 <button
                   type="button"
                   onClick={() => setFourthCircleMode("ERP")}
                   className={`rounded-md px-2 py-1 transition-colors ${
                     fourthCircleMode === "ERP"
                       ? "bg-[#D97D16] text-white"
-                      : "text-[#585C60] hover:text-[#2E3133]"
+                      : "text-[#666A6E] hover:text-[#2E3133]"
                   }`}
                 >
                   ERP Sync
@@ -825,7 +830,7 @@ export default function ReportsPage() {
                   className={`rounded-md px-2 py-1 transition-colors ${
                     fourthCircleMode === "GEO"
                       ? "bg-[#D97D16] text-white"
-                      : "text-[#585C60] hover:text-[#2E3133]"
+                      : "text-[#666A6E] hover:text-[#2E3133]"
                   }`}
                 >
                   India vs NRI
@@ -873,12 +878,12 @@ export default function ReportsPage() {
                   Daily lead count across each project — darker amber cells highlight peak volume.
                 </p>
               </div>
-              <span className="text-xs font-medium text-[#6B7075]">
+              <span className="text-xs font-medium text-[#666A6E]">
                 {data.pivotMatrix.rows.length} day(s) | Grand Total: {data.pivotMatrix.grandTotal}
               </span>
             </div>
 
-            <div className="erp-scroll overflow-x-auto rounded-lg border border-[#EAE6DC]">
+            <div className="erp-scroll overflow-x-auto rounded-lg border border-[#E5E0D5]">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E]">
                   <tr>
@@ -893,12 +898,12 @@ export default function ReportsPage() {
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EAE6DC]">
+                <tbody className="divide-y divide-[#E5E0D5]">
                   {data.pivotMatrix.rows.length === 0 ? (
                     <tr>
                       <td
                         colSpan={data.pivotMatrix.projects.length + 2}
-                        className="py-8 text-center text-[#787D82]"
+                        className="py-8 text-center text-[#666A6E]"
                       >
                         No leads in selected range.
                       </td>
@@ -986,7 +991,7 @@ export default function ReportsPage() {
                     Lead volume, qualification rate, and conversion rate across every Project, Campaign, and Form.
                   </p>
                 </div>
-                <span className="text-xs font-medium text-[#6B7075]">
+                <span className="text-xs font-medium text-[#666A6E]">
                   {filteredProjectSummary.length} rows
                 </span>
               </div>
@@ -1007,10 +1012,10 @@ export default function ReportsPage() {
                       <th className="px-3 py-2.5 text-right">Conv %</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#EAE6DC]">
+                  <tbody className="divide-y divide-[#E5E0D5]">
                     {filteredProjectSummary.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="py-8 text-center text-[#787D82]">
+                        <td colSpan={10} className="py-8 text-center text-[#666A6E]">
                           No matching records.
                         </td>
                       </tr>
@@ -1020,10 +1025,10 @@ export default function ReportsPage() {
                           <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
                             {r.projectName}
                           </td>
-                          <td className="px-3 py-2.5 text-[#3A3D3F]">{r.campaignName}</td>
+                          <td className="px-3 py-2.5 text-[#2E3133]">{r.campaignName}</td>
                           <td className="px-3 py-2.5">
                             <div className="font-medium text-[#2E3133]">{r.formName}</div>
-                            <div className="font-mono text-[10px] text-[#787D82]">
+                            <div className="font-mono text-[10px] text-[#666A6E]">
                               {r.erpSourceName}
                             </div>
                           </td>
@@ -1037,13 +1042,13 @@ export default function ReportsPage() {
                           <td className="px-3 py-2.5 text-right text-stone-500">
                             {r.disqualified}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                          <td className="px-3 py-2.5 text-right font-semibold text-[#059669]">
                             {r.converted}
                           </td>
                           <td className="px-3 py-2.5 text-right font-medium text-[#B8660C]">
                             {r.qualRatePct}%
                           </td>
-                          <td className="px-3 py-2.5 text-right font-medium text-emerald-700">
+                          <td className="px-3 py-2.5 text-right font-medium text-[#059669]">
                             {r.convRatePct}%
                           </td>
                         </tr>
@@ -1064,7 +1069,7 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#2E3133]">
                     {data.funnelTat.total}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     Raw: {data.funnelTat.raw} | Disq: {data.funnelTat.disqualified}
                   </div>
                 </div>
@@ -1075,18 +1080,18 @@ export default function ReportsPage() {
                       ? `${data.funnelTat.avgHoursToQualify} hrs`
                       : "—"}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     Qualified: {data.funnelTat.qualified}
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-                  <div className="text-xs text-emerald-700">Avg Time to Convert</div>
-                  <div className="mt-1 text-2xl font-bold text-emerald-700">
+                  <div className="text-xs text-[#059669]">Avg Time to Convert</div>
+                  <div className="mt-1 text-2xl font-bold text-[#059669]">
                     {data.funnelTat.avgHoursToConvert !== null
                       ? `${data.funnelTat.avgHoursToConvert} hrs`
                       : "—"}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     Converted: {data.funnelTat.converted}
                   </div>
                 </div>
@@ -1095,7 +1100,7 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#2E3133]">
                     ₹{data.funnelTat.totalValueInr.toLocaleString("en-IN")}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">From converted/qualified leads</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">From converted/qualified leads</div>
                 </div>
               </div>
 
@@ -1116,7 +1121,7 @@ export default function ReportsPage() {
                         <th className="px-3 py-2.5 text-right">Pipeline Value (INR)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EAE6DC]">
+                    <tbody className="divide-y divide-[#E5E0D5]">
                       {data.funnelTat.projectFunnel.map((p) => (
                         <tr key={p.projectName} className="hover:bg-[#FAF8F3]">
                           <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
@@ -1130,7 +1135,7 @@ export default function ReportsPage() {
                           <td className="px-3 py-2.5 text-right text-stone-500">
                             {p.disqualified}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                          <td className="px-3 py-2.5 text-right font-semibold text-[#059669]">
                             {p.converted}
                           </td>
                           <td className="px-3 py-2.5 text-right font-medium text-[#2E3133]">
@@ -1166,10 +1171,10 @@ export default function ReportsPage() {
                         <th className="px-3 py-2 text-right">Qual %</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EAE6DC]">
+                    <tbody className="divide-y divide-[#E5E0D5]">
                       {filteredBudgets.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="py-6 text-center text-[#787D82]">
+                          <td colSpan={5} className="py-6 text-center text-[#666A6E]">
                             No budget responses recorded yet.
                           </td>
                         </tr>
@@ -1212,10 +1217,10 @@ export default function ReportsPage() {
                         <th className="px-3 py-2 text-right">Leads</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EAE6DC]">
+                    <tbody className="divide-y divide-[#E5E0D5]">
                       {filteredIntentQuestions.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-[#787D82]">
+                          <td colSpan={4} className="py-6 text-center text-[#666A6E]">
                             No custom intent questions recorded.
                           </td>
                         </tr>
@@ -1269,15 +1274,15 @@ export default function ReportsPage() {
                       <th className="px-3 py-2.5 text-right">Disq %</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#EAE6DC]">
+                  <tbody className="divide-y divide-[#E5E0D5]">
                     {filteredCreativePerf.map((r) => (
                       <tr key={r.key} className="hover:bg-[#FAF8F3]">
                         <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
                           {r.projectName}
                         </td>
-                        <td className="px-3 py-2.5 text-[#3A3D3F]">{r.campaignName}</td>
+                        <td className="px-3 py-2.5 text-[#2E3133]">{r.campaignName}</td>
                         <td className="px-3 py-2.5 text-[#2E3133]">{r.adName}</td>
-                        <td className="px-3 py-2.5 text-[#585C60]">{r.formName}</td>
+                        <td className="px-3 py-2.5 text-[#666A6E]">{r.formName}</td>
                         <td className="px-3 py-2.5 text-right font-bold">{r.total}</td>
                         <td className="px-3 py-2.5 text-right font-semibold text-[#D97D16]">
                           {r.qualified}
@@ -1285,13 +1290,13 @@ export default function ReportsPage() {
                         <td className="px-3 py-2.5 text-right text-stone-500">
                           {r.disqualified}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                        <td className="px-3 py-2.5 text-right font-semibold text-[#059669]">
                           {r.converted}
                         </td>
                         <td className="px-3 py-2.5 text-right font-medium text-[#B8660C]">
                           {r.qualRatePct}%
                         </td>
-                        <td className="px-3 py-2.5 text-right text-rose-600">
+                        <td className="px-3 py-2.5 text-right text-[#E11D48]">
                           {r.disqRatePct}%
                         </td>
                       </tr>
@@ -1308,26 +1313,26 @@ export default function ReportsPage() {
               <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
                   <div className="text-xs text-[#666A6E]">ERP Synced</div>
-                  <div className="mt-1 text-2xl font-bold text-emerald-700">
+                  <div className="mt-1 text-2xl font-bold text-[#059669]">
                     {data.erpAudit.synced}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     {data.erpAudit.successRatePct}% of eligible
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
                   <div className="text-xs text-[#666A6E]">Skipped (Unmapped)</div>
-                  <div className="mt-1 text-2xl font-bold text-[#585C60]">
+                  <div className="mt-1 text-2xl font-bold text-[#666A6E]">
                     {data.erpAudit.skipped}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">ERP push OFF</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">ERP push OFF</div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-                  <div className="text-xs text-rose-600">Failed / DLQ</div>
-                  <div className="mt-1 text-2xl font-bold text-rose-600">
+                  <div className="text-xs text-[#E11D48]">Failed / DLQ</div>
+                  <div className="mt-1 text-2xl font-bold text-[#E11D48]">
                     {data.erpAudit.failed}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     DLQ: {data.erpAudit.dlqCount} | Pending: {data.erpAudit.pending}
                   </div>
                 </div>
@@ -1338,14 +1343,14 @@ export default function ReportsPage() {
                       ? `${data.erpAudit.avgSyncSeconds}s`
                       : "—"}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">Ingestion to ERP</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">Ingestion to ERP</div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
                   <div className="text-xs text-[#B8660C]">Active Mapped Forms</div>
                   <div className="mt-1 text-2xl font-bold text-[#D97D16]">
                     {data.erpAudit.mappedActiveForms} / {data.erpAudit.totalForms}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     {data.erpAudit.unmappedForms} unmapped
                   </div>
                 </div>
@@ -1366,10 +1371,10 @@ export default function ReportsPage() {
                         <th className="px-3 py-2">Date</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EAE6DC]">
+                    <tbody className="divide-y divide-[#E5E0D5]">
                       {data.erpAudit.recentErrors.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="py-6 text-center text-[#787D82]">
+                          <td colSpan={5} className="py-6 text-center text-[#666A6E]">
                             No ERP sync errors in selected range.
                           </td>
                         </tr>
@@ -1378,7 +1383,7 @@ export default function ReportsPage() {
                           <tr key={e.leadgenId} className="hover:bg-[#FAF8F3]">
                             <td className="px-3 py-2">
                               <div className="font-semibold text-[#2E3133]">{e.name}</div>
-                              <div className="font-mono text-[10px] text-[#787D82]">
+                              <div className="font-mono text-[10px] text-[#666A6E]">
                                 {e.leadgenId}
                               </div>
                             </td>
@@ -1387,7 +1392,7 @@ export default function ReportsPage() {
                               <div className="text-[#666A6E]">{e.formName}</div>
                             </td>
                             <td className="px-3 py-2 text-right">{e.attempts}</td>
-                            <td className="max-w-[260px] truncate px-3 py-2 text-rose-600" title={e.lastError}>
+                            <td className="max-w-[260px] truncate px-3 py-2 text-[#E11D48]" title={e.lastError}>
                               {e.lastError}
                             </td>
                             <td className="px-3 py-2 whitespace-nowrap text-[#666A6E]">
@@ -1412,14 +1417,14 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#2E3133]">
                     {data.capiReport.eligible}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">Qualified + Converted</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">Qualified + Converted</div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-                  <div className="text-xs text-emerald-700">CAPI Synced</div>
-                  <div className="mt-1 text-2xl font-bold text-emerald-700">
+                  <div className="text-xs text-[#059669]">CAPI Synced</div>
+                  <div className="mt-1 text-2xl font-bold text-[#059669]">
                     {data.capiReport.synced}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     {data.capiReport.signalRatePct}% signal coverage
                   </div>
                 </div>
@@ -1428,14 +1433,14 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#D97D16]">
                     {data.capiReport.pending} / {data.capiReport.failed}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">Needs CAPI delivery</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">Needs CAPI delivery</div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
                   <div className="text-xs text-[#666A6E]">Total CAPI Events Sent</div>
                   <div className="mt-1 text-2xl font-bold text-[#2E3133]">
                     {data.capiReport.totalEventsSent}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">CRM feedback signals</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">CRM feedback signals</div>
                 </div>
               </div>
 
@@ -1455,10 +1460,10 @@ export default function ReportsPage() {
                         <th className="px-3 py-2.5 text-right">Events Sent</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EAE6DC]">
+                    <tbody className="divide-y divide-[#E5E0D5]">
                       {data.capiReport.byCampaign.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-6 text-center text-[#787D82]">
+                          <td colSpan={6} className="py-6 text-center text-[#666A6E]">
                             No Qualified/Converted leads in selected range yet.
                           </td>
                         </tr>
@@ -1469,9 +1474,9 @@ export default function ReportsPage() {
                               {c.campaignName}
                             </td>
                             <td className="px-3 py-2.5 text-right font-bold">{c.eligible}</td>
-                            <td className="px-3 py-2.5 text-right text-emerald-700">{c.synced}</td>
+                            <td className="px-3 py-2.5 text-right text-[#059669]">{c.synced}</td>
                             <td className="px-3 py-2.5 text-right text-[#D97D16]">{c.pending}</td>
-                            <td className="px-3 py-2.5 text-right text-rose-600">{c.failed}</td>
+                            <td className="px-3 py-2.5 text-right text-[#E11D48]">{c.failed}</td>
                             <td className="px-3 py-2.5 text-right">{c.eventsSent}</td>
                           </tr>
                         ))
@@ -1492,7 +1497,7 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#D97D16]">
                     {data.ingestionHealth.duplicateContacts.length}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     {data.ingestionHealth.duplicateLeadInstances} total submissions
                   </div>
                 </div>
@@ -1501,7 +1506,7 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#2E3133]">
                     {data.ingestionHealth.webhookSummary.total}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     Processed: {data.ingestionHealth.webhookSummary.processed} | Failed:{" "}
                     {data.ingestionHealth.webhookSummary.failed}
                   </div>
@@ -1513,7 +1518,7 @@ export default function ReportsPage() {
                       ? `${data.ingestionHealth.webhookSummary.avgLatencyMs} ms`
                       : "—"}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">Target &lt; 200 ms</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">Target &lt; 200 ms</div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
                   <div className="text-xs text-[#666A6E]">Meta API Call Usage</div>
@@ -1522,7 +1527,7 @@ export default function ReportsPage() {
                       ? `${data.ingestionHealth.latestRateLimit.callCount}%`
                       : "—"}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     {data.ingestionHealth.latestRateLimit
                       ? `CPU: ${data.ingestionHealth.latestRateLimit.totalCputime}%`
                       : "No rate-limit logs yet"}
@@ -1549,10 +1554,10 @@ export default function ReportsPage() {
                         <th className="px-3 py-2">Latest Submission</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EAE6DC]">
+                    <tbody className="divide-y divide-[#E5E0D5]">
                       {filteredDuplicates.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-6 text-center text-[#787D82]">
+                          <td colSpan={6} className="py-6 text-center text-[#666A6E]">
                             No duplicate contacts found in selected range.
                           </td>
                         </tr>
@@ -1566,7 +1571,7 @@ export default function ReportsPage() {
                             <td className="px-3 py-2 text-right font-bold text-[#D97D16]">
                               {d.count}x
                             </td>
-                            <td className="px-3 py-2 text-[#585C60]">{d.projects}</td>
+                            <td className="px-3 py-2 text-[#666A6E]">{d.projects}</td>
                             <td className="max-w-[220px] truncate px-3 py-2 text-[#666A6E]" title={d.campaigns}>
                               {d.campaigns}
                             </td>
@@ -1592,7 +1597,7 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#D97D16]">
                     {data.arrivalPattern.peakHourLabel}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">
+                  <div className="mt-1 text-xs text-[#666A6E]">
                     Best hour for instant calling team coverage
                   </div>
                 </div>
@@ -1601,7 +1606,7 @@ export default function ReportsPage() {
                   <div className="mt-1 text-2xl font-bold text-[#2E3133]">
                     {data.arrivalPattern.peakWeekdayLabel}
                   </div>
-                  <div className="mt-1 text-xs text-[#787D82]">Highest volume weekday</div>
+                  <div className="mt-1 text-xs text-[#666A6E]">Highest volume weekday</div>
                 </div>
               </div>
 
@@ -1614,7 +1619,7 @@ export default function ReportsPage() {
                     {data.arrivalPattern.byHour.map((h) => (
                       <div key={h.hour} className="flex items-center gap-3 text-xs">
                         <span className="w-12 font-mono text-[#666A6E]">{h.label}</span>
-                        <div className="h-3 flex-1 overflow-hidden rounded-full bg-[#F4F1EA]">
+                        <div className="h-3 flex-1 overflow-hidden rounded-full bg-[#F9F8F6]">
                           <div
                             className="h-full rounded-full bg-[#D97D16]"
                             style={{ width: `${Math.round((h.total / maxHourTotal) * 100)}%` }}
@@ -1640,10 +1645,10 @@ export default function ReportsPage() {
                           <span className="text-[#666A6E]">
                             Total: <strong className="text-[#2E3133]">{w.total}</strong> | Qual:{" "}
                             <strong className="text-[#D97D16]">{w.qualified}</strong> | Conv:{" "}
-                            <strong className="text-emerald-700">{w.converted}</strong>
+                            <strong className="text-[#059669]">{w.converted}</strong>
                           </span>
                         </div>
-                        <div className="h-3.5 w-full overflow-hidden rounded-full bg-[#F4F1EA]">
+                        <div className="h-3.5 w-full overflow-hidden rounded-full bg-[#F9F8F6]">
                           <div
                             className="h-full rounded-full bg-[#2E3133]"
                             style={{ width: `${Math.round((w.total / maxWeekdayTotal) * 100)}%` }}

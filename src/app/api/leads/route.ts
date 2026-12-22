@@ -99,6 +99,28 @@ export async function GET(request: NextRequest) {
     where.AND = andFilters;
   }
 
+  const scopeWhere: Prisma.LeadWhereInput = {};
+  if (sessionConnectionId) scopeWhere.connectionId = sessionConnectionId;
+  if (startDateRaw || endDateRaw) {
+    let scopeStart: Date | undefined;
+    let scopeEnd: Date | undefined;
+    if (startDateRaw) {
+      const s = startDateRaw.includes("T")
+        ? new Date(startDateRaw)
+        : new Date(`${startDateRaw}T00:00:00.000Z`);
+      if (!Number.isNaN(s.getTime())) scopeStart = s;
+    }
+    if (endDateRaw) {
+      const e = endDateRaw.includes("T")
+        ? new Date(endDateRaw)
+        : new Date(`${endDateRaw}T23:59:59.999Z`);
+      if (!Number.isNaN(e.getTime())) scopeEnd = e;
+    }
+    if (scopeStart || scopeEnd) {
+      scopeWhere.AND = [buildDateRangeFilter(scopeStart, scopeEnd)];
+    }
+  }
+
   const [
     leads,
     totalFiltered,
@@ -109,6 +131,9 @@ export async function GET(request: NextRequest) {
     todayCount,
     yesterdayCount,
     allLeadsForCampaigns,
+    lastLeadRow,
+    lastErpRow,
+    lastCapiRow,
   ] = await Promise.all([
     prisma.lead.findMany({
       where,
@@ -119,22 +144,22 @@ export async function GET(request: NextRequest) {
     prisma.lead.count({ where }),
     prisma.lead.groupBy({
       by: ["status"],
-      where: sessionConnectionId ? { connectionId: sessionConnectionId } : undefined,
+      where: scopeWhere,
       _count: { _all: true },
     }),
     prisma.lead.groupBy({
       by: ["erpSyncStatus"],
-      where: sessionConnectionId ? { connectionId: sessionConnectionId } : undefined,
+      where: scopeWhere,
       _count: { _all: true },
     }),
     prisma.lead.groupBy({
       by: ["capiSyncStatus"],
-      where: sessionConnectionId ? { connectionId: sessionConnectionId } : undefined,
+      where: scopeWhere,
       _count: { _all: true },
     }),
     prisma.lead.count({
       where: {
-        ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
+        ...scopeWhere,
         OR: [{ erpInDlq: true }, { capiInDlq: true }],
       },
     }),
@@ -152,8 +177,29 @@ export async function GET(request: NextRequest) {
     }),
     prisma.lead.groupBy({
       by: ["campaignId", "campaignName", "status", "capiSyncStatus"],
-      where: sessionConnectionId ? { connectionId: sessionConnectionId } : undefined,
+      where: scopeWhere,
       _count: { _all: true },
+    }),
+    prisma.lead.findFirst({
+      where: sessionConnectionId ? { connectionId: sessionConnectionId } : undefined,
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    }),
+    prisma.lead.findFirst({
+      where: {
+        ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
+        erpSyncStatus: "SYNCED",
+      },
+      orderBy: { updatedAt: "desc" },
+      select: { updatedAt: true },
+    }),
+    prisma.lead.findFirst({
+      where: {
+        ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
+        capiSyncStatus: "SYNCED",
+      },
+      orderBy: { updatedAt: "desc" },
+      select: { updatedAt: true },
     }),
   ]);
 
@@ -167,9 +213,15 @@ export async function GET(request: NextRequest) {
     converted: 0,
     erpSynced: 0,
     erpFailed: 0,
+    erpPending: 0,
+    erpSkipped: 0,
     capiSynced: 0,
     capiFailed: 0,
+    capiPending: 0,
     dlqCount,
+    lastLeadCapturedAt: lastLeadRow?.createdAt.toISOString() ?? null,
+    lastErpSyncedAt: lastErpRow?.updatedAt.toISOString() ?? null,
+    lastCapiSyncedAt: lastCapiRow?.updatedAt.toISOString() ?? null,
   };
 
   for (const row of statusCounts) {
@@ -183,11 +235,14 @@ export async function GET(request: NextRequest) {
   for (const row of erpCounts) {
     if (row.erpSyncStatus === "SYNCED") funnel.erpSynced = row._count._all;
     if (row.erpSyncStatus === "FAILED") funnel.erpFailed = row._count._all;
+    if (row.erpSyncStatus === "PENDING") funnel.erpPending = row._count._all;
+    if (row.erpSyncStatus === "SKIPPED") funnel.erpSkipped = row._count._all;
   }
 
   for (const row of capiCounts) {
     if (row.capiSyncStatus === "SYNCED") funnel.capiSynced = row._count._all;
     if (row.capiSyncStatus === "FAILED") funnel.capiFailed = row._count._all;
+    if (row.capiSyncStatus === "PENDING") funnel.capiPending = row._count._all;
   }
 
   const campaignMap = new Map<

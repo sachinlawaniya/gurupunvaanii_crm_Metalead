@@ -390,11 +390,11 @@ export default function MappingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-[#2E3133]">
-          Meta OAuth Vault, Page Discovery &amp; Form Field Mapping
+        <h1 className="text-[28px] font-bold tracking-tight text-[#2E3133] sm:text-[30px]">
+          Connected Apps
         </h1>
-        <p className="text-sm text-[#666A6E]">
-          Connect Meta Business, subscribe Pages to real-time leadgen webhooks, and map fields to your ERP schema.
+        <p className="mt-1 text-sm text-[#666A6E]">
+          Manage Meta OAuth Vault, Facebook Page webhook subscriptions, token health, and leadgen field schema mapping.
         </p>
       </div>
 
@@ -425,7 +425,7 @@ export default function MappingsPage() {
 
           <div className="space-y-2">
             {(health?.connections ?? []).length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[#DCD6CA] bg-[#F9F8F6] p-4 text-xs text-[#666A6E]">
+              <div className="rounded-lg border border-dashed border-[#E5E0D5] bg-[#F9F8F6] p-4 text-xs text-[#666A6E]">
                 No encrypted Meta connections stored yet. Click &ldquo;Connect Meta OAuth&rdquo; or paste a Business Manager System User Token below.
               </div>
             ) : (
@@ -437,7 +437,7 @@ export default function MappingsPage() {
                   <div>
                     <div className="font-semibold text-[#2E3133]">
                       {conn.metaUserName ?? conn.metaUserId}{" "}
-                      <span className="text-[#6B7075]">({conn.connectionType})</span>
+                      <span className="text-[#666A6E]">({conn.connectionType})</span>
                     </div>
                     <div className="mt-0.5 text-[#666A6E]">
                       Scopes: {conn.scopes.join(", ") || "System User"}
@@ -448,7 +448,7 @@ export default function MappingsPage() {
                       {conn.healthStatus}
                     </span>
                     {conn.daysRemaining !== null && (
-                      <div className="mt-1 text-[11px] text-[#6B7075]">
+                      <div className="mt-1 text-[11px] text-[#666A6E]">
                         Expires in {conn.daysRemaining} days
                       </div>
                     )}
@@ -464,11 +464,11 @@ export default function MappingsPage() {
               value={systemToken}
               onChange={(e) => setSystemToken(e.target.value)}
               placeholder="Optional: Paste never-expiring System User Token..."
-              className="flex-1 rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#2E3133]"
+              className="flex-1 rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#2E3133]"
             />
             <button
               type="submit"
-              className="rounded-lg border border-[#DCD6CA] bg-[#F9F8F6] px-3 py-1.5 text-xs font-medium text-[#4B4F53] hover:bg-[#EFECE4]"
+              className="rounded-lg border border-[#E5E0D5] bg-[#F9F8F6] px-3 py-1.5 text-xs font-medium text-[#2E3133] hover:bg-[#F9F8F6]"
             >
               Vault Token
             </button>
@@ -496,7 +496,7 @@ export default function MappingsPage() {
               <button
                 onClick={() => void discoverMetaAssets(false)}
                 disabled={discovering}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD6CA] bg-[#F9F8F6] px-3 py-1.5 text-xs font-medium text-[#2E3133] hover:bg-[#EFECE4] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-[#F9F8F6] px-3 py-1.5 text-xs font-medium text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} />
                 {discovering ? "Loading..." : "Fetch Assets"}
@@ -506,7 +506,7 @@ export default function MappingsPage() {
 
           <div className="max-h-56 space-y-2 overflow-y-auto">
             {pages.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[#DCD6CA] bg-[#F9F8F6] p-4 text-xs text-[#666A6E]">
+              <div className="rounded-lg border border-dashed border-[#E5E0D5] bg-[#F9F8F6] p-4 text-xs text-[#666A6E]">
                 Click &ldquo;Fetch Assets&rdquo; to load Facebook Pages (`/me/accounts`) and Ad Accounts (`/me/adaccounts`).
               </div>
             ) : (
@@ -517,7 +517,7 @@ export default function MappingsPage() {
                 >
                   <div>
                     <div className="font-semibold text-[#2E3133]">{p.name}</div>
-                    <div className="font-mono text-[11px] text-[#6B7075]">Page ID: {p.id}</div>
+                    <div className="font-mono text-[11px] text-[#666A6E]">Page ID: {p.id}</div>
                   </div>
                   {p.webhookSubscribed ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-1 font-semibold text-[#2E3133]">
@@ -567,11 +567,11 @@ export default function MappingsPage() {
 
         <div className="grid gap-4 md:grid-cols-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Facebook Page *</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Facebook Page *</label>
             <select
               value={selectedPageId}
               onChange={(e) => setSelectedPageId(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             >
               <option value="">Select Page...</option>
               {pages.map((p) => (
@@ -583,11 +583,11 @@ export default function MappingsPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Leadgen Form *</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Leadgen Form *</label>
             <select
               value={selectedFormId}
               onChange={(e) => setSelectedFormId(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             >
               <option value="">Select Form...</option>
               {forms.map((f) => (
@@ -599,11 +599,11 @@ export default function MappingsPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Ad Account</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Ad Account</label>
             <select
               value={selectedAdAccountId}
               onChange={(e) => setSelectedAdAccountId(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             >
               <option value="">Select Ad Account...</option>
               {adAccounts.map((a) => (
@@ -616,7 +616,7 @@ export default function MappingsPage() {
 
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
-              <label className="block text-xs font-medium text-[#585C60]">
+              <label className="block text-xs font-medium text-[#666A6E]">
                 Campaign (Optional, {campaigns.length})
               </label>
               <select
@@ -635,7 +635,7 @@ export default function MappingsPage() {
             <select
               value={selectedCampaignId}
               onChange={(e) => setSelectedCampaignId(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             >
               <option value="">
                 {campaigns.length === 0
@@ -652,7 +652,7 @@ export default function MappingsPage() {
               <select
                 value={selectedAdSetId}
                 onChange={(e) => setSelectedAdSetId(e.target.value)}
-                className="mt-2 w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#4B4F53]"
+                className="mt-2 w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#2E3133]"
               >
                 <option value="">Optional Ad Set...</option>
                 {adSets.map((a) => (
@@ -685,60 +685,60 @@ export default function MappingsPage() {
 
         <div className="grid gap-4 md:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Name field_data key</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Name field_data key</label>
             <input
               value={mapName}
               onChange={(e) => setMapName(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Email field_data key</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Email field_data key</label>
             <input
               value={mapEmail}
               onChange={(e) => setMapEmail(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Phone field_data key</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Phone field_data key</label>
             <input
               value={mapPhone}
               onChange={(e) => setMapPhone(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">City field_data key</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">City field_data key</label>
             <input
               value={mapCity}
               onChange={(e) => setMapCity(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Default City</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Default City</label>
             <input
               value={defaultCity}
               onChange={(e) => setDefaultCity(e.target.value)}
               placeholder="e.g. Bengaluru"
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">Source key / Default Source</label>
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">Source key / Default Source</label>
             <div className="flex gap-2">
               <input
                 value={mapSource}
                 onChange={(e) => setMapSource(e.target.value)}
                 placeholder="Meta key (optional)"
-                className="w-1/2 rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-2.5 py-2 text-xs text-[#2E3133]"
+                className="w-1/2 rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-2.5 py-2 text-xs text-[#2E3133]"
               />
               <input
                 value={defaultSource}
                 onChange={(e) => setDefaultSource(e.target.value)}
                 placeholder="Default Source"
-                className="w-1/2 rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-2.5 py-2 text-xs text-[#2E3133]"
+                className="w-1/2 rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-2.5 py-2 text-xs text-[#2E3133]"
               />
             </div>
           </div>
@@ -746,14 +746,14 @@ export default function MappingsPage() {
 
         <div className="grid gap-4 md:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#585C60]">
+            <label className="mb-1 block text-xs font-medium text-[#666A6E]">
               CAPI Dataset / Pixel ID (optional override)
             </label>
             <input
               value={capiDatasetId}
               onChange={(e) => setCapiDatasetId(e.target.value)}
               placeholder="Leave blank to use META_CAPI_DATASET_ID"
-              className="w-full rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
+              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#2E3133]"
             />
           </div>
           <div className="flex items-end pb-2">
@@ -772,11 +772,11 @@ export default function MappingsPage() {
         {/* Custom fields */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#585C60]">Custom ERP Field Mappings</span>
+            <span className="text-xs font-medium text-[#666A6E]">Custom ERP Field Mappings</span>
             <button
               type="button"
               onClick={() => setCustomPairs((p) => [...p, { erpKey: "", metaKey: "" }])}
-              className="inline-flex items-center gap-1 rounded border border-[#DCD6CA] bg-[#F9F8F6] px-2 py-1 text-xs text-[#4B4F53] hover:bg-[#EFECE4]"
+              className="inline-flex items-center gap-1 rounded border border-[#E5E0D5] bg-[#F9F8F6] px-2 py-1 text-xs text-[#2E3133] hover:bg-[#F9F8F6]"
             >
               <Plus className="h-3 w-3" /> Add Custom Field
             </button>
@@ -791,7 +791,7 @@ export default function MappingsPage() {
                   )
                 }
                 placeholder="ERP field key (e.g. budget)"
-                className="flex-1 rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#2E3133]"
+                className="flex-1 rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#2E3133]"
               />
               <input
                 value={pair.metaKey}
@@ -801,12 +801,12 @@ export default function MappingsPage() {
                   )
                 }
                 placeholder="Meta field_data key (e.g. what_is_your_budget?)"
-                className="flex-1 rounded-lg border border-[#DCD6CA] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#2E3133]"
+                className="flex-1 rounded-lg border border-[#E5E0D5] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#2E3133]"
               />
               <button
                 type="button"
                 onClick={() => setCustomPairs((prev) => prev.filter((_, i) => i !== idx))}
-                className="rounded-lg border border-[#DCD6CA] px-2.5 text-rose-600 hover:bg-rose-50"
+                className="rounded-lg border border-[#E5E0D5] px-2.5 text-[#E11D48] hover:bg-[#FFF1F2]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -828,7 +828,7 @@ export default function MappingsPage() {
         <h2 className="mb-3 text-sm font-semibold text-[#2E3133]">Saved Form Mapping Rules</h2>
         <div className="space-y-2">
           {savedMappings.length === 0 ? (
-            <div className="text-xs text-[#787D82]">No form mappings saved yet.</div>
+            <div className="text-xs text-[#666A6E]">No form mappings saved yet.</div>
           ) : (
             savedMappings.map((m) => (
               <div
@@ -838,7 +838,7 @@ export default function MappingsPage() {
                 <div>
                   <div className="font-semibold text-[#2E3133]">
                     {m.formName ?? m.formId}{" "}
-                    <span className="text-[#6B7075]">({m.pageName ?? m.pageId})</span>
+                    <span className="text-[#666A6E]">({m.pageName ?? m.pageId})</span>
                   </div>
                   <div className="mt-0.5 text-[#666A6E]">
                     ERP Sync: {m.erpEnabled ? "Enabled" : "Disabled"} | CAPI Dataset:{" "}
@@ -847,7 +847,7 @@ export default function MappingsPage() {
                 </div>
                 <button
                   onClick={() => void handleDeleteMapping(m.id)}
-                  className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-rose-700 hover:bg-rose-100"
+                  className="rounded border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-1 text-[#E11D48] hover:bg-rose-100"
                 >
                   Delete
                 </button>
