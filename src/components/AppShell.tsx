@@ -11,11 +11,13 @@ import {
   ChevronRight,
   ClipboardList,
   FileSpreadsheet,
+  IndianRupee,
   LayoutDashboard,
   Link2,
   LogOut,
   Menu,
   Radio,
+  Share2,
   ShieldCheck,
   TrendingUp,
   Users,
@@ -96,6 +98,20 @@ const WORKSPACE_NAV: NavItem[] = [
     iconIdleClass: "bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200/70",
     iconActiveClass: "bg-indigo-600 text-white shadow-xs",
   },
+  {
+    href: "/spend-analytics",
+    label: "Spend & ROI",
+    icon: IndianRupee,
+    iconIdleClass: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70",
+    iconActiveClass: "bg-emerald-700 text-white shadow-xs",
+  },
+  {
+    href: "/social-audit",
+    label: "Social Audit",
+    icon: Share2,
+    iconIdleClass: "bg-pink-50 text-pink-600 ring-1 ring-pink-200/70",
+    iconActiveClass: "bg-pink-600 text-white shadow-xs",
+  },
 ];
 
 const INTEGRATION_NAV: NavItem[] = [
@@ -139,6 +155,8 @@ const BREADCRUMBS: Record<string, { group: string; page: string }> = {
   "/campaign-performance": { group: "Workspace", page: "Campaign Performance" },
   "/form-mapping": { group: "Workspace", page: "Form Mapping" },
   "/reports": { group: "Workspace", page: "Reports" },
+  "/spend-analytics": { group: "Workspace", page: "Spend & ROI" },
+  "/social-audit": { group: "Workspace", page: "Social Media Audit" },
   "/connected-apps": { group: "Integration", page: "Connected Apps" },
   "/mappings": { group: "Integration", page: "Connected Apps" },
   "/sync-monitor": { group: "Integration", page: "Sync Monitor" },

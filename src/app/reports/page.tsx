@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   BarChart3,
@@ -564,6 +565,13 @@ export default function ReportsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/spend-analytics"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3.5 py-2 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4]"
+          >
+            <IndianRupee className="h-3.5 w-3.5 text-[#D97D16]" />
+            Meta Spend &amp; ROI
+          </Link>
           <button
             type="button"
             onClick={() => setPresentationMode((v) => !v)}

@@ -169,8 +169,14 @@ export async function GET(request: NextRequest) {
       "Meta OAuth connection saved with AES-256 encrypted tokens"
     );
 
-    const response = NextResponse.redirect(`${env.NEXT_PUBLIC_APP_URL}/mappings?connected=1`);
+    const nextPath =
+      request.cookies.get("meta_oauth_next")?.value === "/social-audit"
+        ? "/social-audit"
+        : "/mappings";
+
+    const response = NextResponse.redirect(`${env.NEXT_PUBLIC_APP_URL}${nextPath}?connected=1`);
     response.cookies.delete("meta_oauth_state");
+    response.cookies.delete("meta_oauth_next");
     response.cookies.set(META_SESSION_COOKIE, createSessionToken(connection.id), {
       httpOnly: true,
       sameSite: "lax",

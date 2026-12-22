@@ -266,3 +266,85 @@ model ErpStatusRule {
   @@index([isActive, sendToCapi])
   @@map("erp_status_rules")
 }
+
+model MetaAdInsight {
+  id                     String   @id @default(cuid())
+  level                  String
+  entityId               String
+  dateStart              String
+  publisherPlatform      String   @default("ALL")
+  adAccountId            String
+  adAccountName          String?
+  campaignId             String?
+  campaignName           String?
+  campaignStatus         String?
+  campaignObjective      String?
+  campaignDailyBudget    Float?
+  campaignLifetimeBudget Float?
+  campaignBudgetRemaining Float?
+  adSetId                String?
+  adSetName              String?
+  adId                   String?
+  adName                 String?
+  currency               String   @default("INR")
+  spend                  Float    @default(0)
+  impressions            Int      @default(0)
+  reach                  Int      @default(0)
+  clicks                 Int      @default(0)
+  frequency              Float?
+  metaLeads              Int      @default(0)
+  syncedAt               DateTime @default(now())
+
+  @@unique([level, entityId, dateStart, publisherPlatform])
+  @@index([level, dateStart])
+  @@index([campaignId, dateStart])
+  @@index([adAccountId, dateStart])
+  @@map("meta_ad_insights")
+}
+
+model SocialAccountSnapshot {
+  id                  String   @id @default(cuid())
+  platform            String
+  accountId           String
+  accountName         String?
+  username            String?
+  followersCount      Int      @default(0)
+  followingCount      Int      @default(0)
+  mediaCount          Int      @default(0)
+  pageReach28d        Int      @default(0)
+  pageImpressions28d  Int      @default(0)
+  pageEngagements28d  Int      @default(0)
+  profileViews28d     Int      @default(0)
+  websiteClicks28d    Int      @default(0)
+  syncedAt            DateTime @default(now())
+
+  @@unique([platform, accountId])
+  @@map("social_account_snapshots")
+}
+
+model SocialPostInsight {
+  id                String   @id @default(cuid())
+  platform          String
+  accountId         String
+  accountName       String?
+  postId            String   @unique
+  mediaType         String   @default("IMAGE")
+  caption           String?
+  permalinkUrl      String?
+  thumbnailUrl      String?
+  publishedAt       DateTime
+  likesCount        Int      @default(0)
+  commentsCount     Int      @default(0)
+  sharesCount       Int      @default(0)
+  savesCount        Int      @default(0)
+  reach             Int      @default(0)
+  impressions       Int      @default(0)
+  playsCount        Int      @default(0)
+  engagements       Int      @default(0)
+  engagementRatePct Float    @default(0)
+  syncedAt          DateTime @default(now())
+
+  @@index([platform, publishedAt(sort: Desc)])
+  @@index([mediaType])
+  @@map("social_post_insights")
+}
