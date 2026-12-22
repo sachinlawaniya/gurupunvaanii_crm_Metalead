@@ -169,6 +169,7 @@ model Lead {
   phone            String?
   phone10Digit     String?
   city             String?
+  platform         String?
   source           String      @default("Meta Lead Ad")
   customFields     Json?
   rawFieldData     Json

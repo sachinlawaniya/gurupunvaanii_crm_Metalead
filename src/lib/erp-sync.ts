@@ -3,11 +3,12 @@ import { type Lead, type MetaFormMapping } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/logger";
+import { getPageOrUserToken, metaGraphFetch } from "@/lib/meta-client";
 
 const DEFAULT_STRATEGIC_ERP_URL =
   "https://24.strategicerpcloud.com/strategicerp/SaveFormField.do";
 const STRATEGIC_ERP_EDIT_IDS =
-  "15715/15800/31227/15730/state//31228/31229/31230/33937/15713/30754/34785/15716/37710/37710/";
+  "15715/15800/31227/15730/state//31228/31229/31230/33937/15713/30754/34785/15716/37710/37710/65189/";
 
 export function formatIstErpDateTime(date: Date): string {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -81,6 +82,7 @@ export function buildStrategicErpUrl(
     | "phone"
     | "phone10Digit"
     | "city"
+    | "platform"
     | "campaignName"
     | "customFields"
     | "metaCreatedTime"
@@ -98,6 +100,8 @@ export function buildStrategicErpUrl(
   );
   const istDateTime = formatIstErpDateTime(lead.metaCreatedTime ?? lead.createdAt);
   const comments = buildStrategicErpComments(lead);
+  const rawPlatform = lead.platform?.trim().toLowerCase() ?? "";
+  const clickSource = rawPlatform === "ig" ? "ig" : rawPlatform === "fb" ? "fb" : "";
 
   const params = new URLSearchParams({
     actn: "SaveData",
@@ -121,6 +125,7 @@ export function buildStrategicErpUrl(
     field31227: istDateTime,
     field15730: formMapping.projectName ?? "",
     field37710: countryCode,
+    field65189: clickSource,
   });
 
   // Keep literal slashes in editids & encode spaces as %20 while preserving %2B for +91
@@ -231,6 +236,27 @@ export async function deliverErpSyncForLead(params: {
   const isStrategicErp =
     endpoint.includes("strategicerpcloud.com") || endpoint.includes("SaveFormField.do");
 
+  let resolvedPlatform = lead.platform;
+  if (isStrategicErp && !resolvedPlatform) {
+    try {
+      const token = await getPageOrUserToken(lead.pageId);
+      const remote = await metaGraphFetch<{ platform?: string }>(`/${lead.leadgenId}`, {
+        accessToken: token,
+        params: { fields: "platform" },
+        endpointLabel: "/{leadgen_id}",
+      });
+      if (remote.platform) {
+        resolvedPlatform = remote.platform.toLowerCase();
+        await prisma.lead.update({
+          where: { id: lead.id },
+          data: { platform: resolvedPlatform },
+        });
+      }
+    } catch {
+      // Non-blocking fallback if Meta lookup fails
+    }
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), env.ERP_SYNC_TIMEOUT_MS);
 
@@ -271,7 +297,11 @@ export async function deliverErpSyncForLead(params: {
   try {
     let res: Response;
     if (isStrategicErp) {
-      const targetUrl = buildStrategicErpUrl(endpoint, lead, formMapping);
+      const targetUrl = buildStrategicErpUrl(
+        endpoint,
+        { ...lead, platform: resolvedPlatform ?? null },
+        formMapping
+      );
       res = await fetch(targetUrl, {
         method: "GET",
         signal: controller.signal,
@@ -309,8 +339,17 @@ export async function deliverErpSyncForLead(params: {
       throw new Error(`StrategicERP error response: ${text.slice(0, 300)}`);
     }
 
+    const strategicRef = isStrategicErp
+      ? text.match(/Reference:\s*([A-Za-z0-9_-]+)/i)?.[1] ?? null
+      : null;
+
     const erpLeadId =
-      parsed.erp_lead_id ?? parsed.lead_id ?? parsed.id ?? lead.erpLeadId ?? null;
+      parsed.erp_lead_id ??
+      parsed.lead_id ??
+      parsed.id ??
+      strategicRef ??
+      lead.erpLeadId ??
+      null;
 
     await prisma.$transaction([
       prisma.lead.update({

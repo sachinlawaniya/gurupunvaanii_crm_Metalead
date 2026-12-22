@@ -17,6 +17,7 @@ interface FormLeadsResponse {
     created_time?: string;
     ad_id?: string;
     form_id?: string;
+    platform?: string;
     field_data?: MetaFieldDataItem[];
   }>;
 }
@@ -126,6 +127,7 @@ export async function runLeadReconciliation(
     formId?: string;
     adId?: string;
     createdTime?: string;
+    platform?: string;
     fieldData?: MetaFieldDataItem[];
     prefetchedAd?: {
       name?: string;
@@ -162,6 +164,7 @@ export async function runLeadReconciliation(
               created_time: params.createdTime,
               ad_id: params.adId,
               form_id: params.formId,
+              platform: params.platform,
               field_data: params.fieldData,
             }
           : undefined,
@@ -184,7 +187,7 @@ export async function runLeadReconciliation(
         const res = await metaGraphFetch<FormLeadsResponse>(`/${formId}/leads`, {
           accessToken: token,
           params: {
-            fields: "id,created_time,ad_id,form_id",
+            fields: "id,created_time,ad_id,form_id,platform",
             filtering,
             limit: 100,
           },
@@ -255,7 +258,7 @@ export async function runLeadReconciliation(
         const leadsRes = await metaGraphFetch<FormLeadsResponse>(`/${ad.id}/leads`, {
           accessToken: userToken,
           params: {
-            fields: "id,created_time,ad_id,form_id,field_data",
+            fields: "id,created_time,ad_id,form_id,platform,field_data",
             filtering,
             limit: 100,
           },
@@ -281,6 +284,7 @@ export async function runLeadReconciliation(
               formId: remote.form_id,
               adId: remote.ad_id ?? ad.id,
               createdTime: remote.created_time,
+              platform: remote.platform,
               fieldData: remote.field_data,
               prefetchedAd: {
                 name: ad.name,

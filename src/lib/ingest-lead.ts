@@ -18,6 +18,7 @@ interface MetaLeadDetailsResponse {
   created_time?: string;
   ad_id?: string;
   form_id?: string;
+  platform?: string;
   field_data?: MetaFieldDataItem[];
 }
 
@@ -79,7 +80,7 @@ export async function ingestSingleLead(
     (await metaGraphFetch<MetaLeadDetailsResponse>(`/${leadgen_id}`, {
       accessToken: token,
       params: {
-        fields: "created_time,ad_id,form_id,field_data",
+        fields: "created_time,ad_id,form_id,platform,field_data",
       },
       endpointLabel: "/{leadgen_id}",
     }));
@@ -163,6 +164,7 @@ export async function ingestSingleLead(
           phone: normalized.phone,
           phone10Digit: normalized.phone10Digit,
           city: normalized.city,
+          platform: leadDetails.platform?.toLowerCase() ?? null,
           source: normalized.source,
           customFields: normalized.customFields as Prisma.InputJsonValue,
           rawFieldData: (leadDetails.field_data ?? []) as unknown as Prisma.InputJsonValue,
