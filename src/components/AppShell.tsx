@@ -60,7 +60,7 @@ const WORKSPACE_NAV: NavItem[] = [
     iconActiveClass: "bg-[#D97D16] text-white shadow-xs",
   },
   {
-    href: "/lead-pipeline",
+    href: "/lead-dashboard",
     label: "Lead Dashboard",
     icon: Users,
     iconIdleClass: "bg-sky-50 text-sky-600 ring-1 ring-sky-200/70",
@@ -124,7 +124,7 @@ const INTEGRATION_NAV: NavItem[] = [
 
 const BREADCRUMBS: Record<string, { group: string; page: string }> = {
   "/": { group: "Workspace", page: "Overview" },
-  "/lead-pipeline": { group: "Workspace", page: "Lead Dashboard" },
+  "/lead-dashboard": { group: "Workspace", page: "Lead Dashboard" },
   "/campaign-performance": { group: "Workspace", page: "Campaign Performance" },
   "/form-mapping": { group: "Workspace", page: "Form Mapping" },
   "/reports": { group: "Workspace", page: "Reports" },
@@ -208,15 +208,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             key={item.href}
             href={item.href}
             className={`group flex items-center justify-between rounded-[10px] border px-3 py-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D97D16] ${active
-                ? "border-[#F0CFA3] bg-[#FFF5E8] font-semibold text-[#B8660C] shadow-[0_1px_2px_rgba(217,125,22,0.08)]"
-                : "border-transparent text-[#666A6E] hover:bg-[#F4F1EA] hover:text-[#2E3133]"
+              ? "border-[#F0CFA3] bg-[#FFF5E8] font-semibold text-[#B8660C] shadow-[0_1px_2px_rgba(217,125,22,0.08)]"
+              : "border-transparent text-[#666A6E] hover:bg-[#F4F1EA] hover:text-[#2E3133]"
               }`}
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <span
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all ${active
-                    ? item.iconActiveClass
-                    : `${item.iconIdleClass} group-hover:scale-105`
+                  ? item.iconActiveClass
+                  : `${item.iconIdleClass} group-hover:scale-105`
                   }`}
               >
                 <Icon className="h-4 w-4" />
@@ -268,10 +268,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Link
             href={health.metaConnected ? "/connected-apps" : "/login"}
             className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-xs transition-colors ${tokenHealthy
-                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
-                : health.metaConnected
-                  ? "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C] hover:bg-[#FDE6C4]"
-                  : "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6]"
+              ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
+              : health.metaConnected
+                ? "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C] hover:bg-[#FDE6C4]"
+                : "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6]"
               }`}
           >
             {tokenHealthy ? (
@@ -378,18 +378,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-3">
               <div
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${dbUp && health?.metaConnected
-                    ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
-                    : health && !dbUp
-                      ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
-                      : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]"
+                  ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
+                  : health && !dbUp
+                    ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
+                    : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]"
                   }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${dbUp && health?.metaConnected
-                      ? "bg-[#059669]"
-                      : health && !dbUp
-                        ? "bg-[#E11D48]"
-                        : "bg-[#666A6E]"
+                    ? "bg-[#059669]"
+                    : health && !dbUp
+                      ? "bg-[#E11D48]"
+                      : "bg-[#666A6E]"
                     }`}
                 />
                 <span>

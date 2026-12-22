@@ -299,7 +299,7 @@ export default function CampaignPerformancePage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Link
-                          href={`/lead-pipeline?campaignId=${encodeURIComponent(c.campaignId)}`}
+                          href={`/lead-dashboard?campaignId=${encodeURIComponent(c.campaignId)}`}
                           className="inline-flex items-center gap-1 rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1 text-xs font-semibold text-[#2E3133] hover:border-[#D97D16] hover:bg-[#FFF5E8] hover:text-[#B8660C]"
                         >
                           View leads
