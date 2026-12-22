@@ -545,16 +545,16 @@ export default function ReportsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="no-print flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5 text-[#D97D16]" />
-            <h1 className="text-2xl font-semibold tracking-tight text-[#2E3133]">
+            <h1 className="text-2xl font-bold tracking-tight text-[#2E3133]">
               Reports &amp; Analytics Hub
             </h1>
           </div>
-          <p className="mt-1 text-sm text-[#666A6E]">
-            Project performance, Funnel TAT, Budget intent, StrategicERP delivery, Meta CAPI signals aur Lead arrival analytics.
+          <p className="mt-0.5 text-sm text-[#666A6E]">
+            Project performance, Funnel TAT, Budget intent, StrategicERP delivery, Meta CAPI signals, and Lead arrival analytics.
           </p>
         </div>
 
@@ -612,7 +612,7 @@ export default function ReportsPage() {
       </div>
 
       {/* Global Filters */}
-      <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
+      <div className="no-print gp-card p-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[#585C60]">
             <Filter className="h-3.5 w-3.5 text-[#D97D16]" />
@@ -870,7 +870,7 @@ export default function ReportsPage() {
                   Date × Project Pivot Matrix (IST)
                 </h2>
                 <p className="text-xs text-[#666A6E]">
-                  Har date par har project ki exact lead count — darker amber cells peak volume dikhate hain.
+                  Daily lead count across each project — darker amber cells highlight peak volume.
                 </p>
               </div>
               <span className="text-xs font-medium text-[#6B7075]">
@@ -983,7 +983,7 @@ export default function ReportsPage() {
                     Report 1: Project &amp; Campaign-Wise Lead Summary
                   </h2>
                   <p className="text-xs text-[#666A6E]">
-                    Har Project, Campaign aur Form ke hisaab se lead count aur qualification/conversion rate.
+                    Lead volume, qualification rate, and conversion rate across every Project, Campaign, and Form.
                   </p>
                 </div>
                 <span className="text-xs font-medium text-[#6B7075]">
@@ -1153,7 +1153,7 @@ export default function ReportsPage() {
                   Report 3A: Budget Slab Distribution
                 </h2>
                 <p className="mb-3 text-xs text-[#666A6E]">
-                  Meta Lead Form ke budget answers ke hisaab se lead count aur quality.
+                  Lead volume and qualification quality grouped by Meta Lead Form budget brackets.
                 </p>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -1200,7 +1200,7 @@ export default function ReportsPage() {
                   Report 3B: Location &amp; Custom Question Responses
                 </h2>
                 <p className="mb-3 text-xs text-[#666A6E]">
-                  Preferred location aur baaki custom form questions ke exact answers.
+                  Preferred location and other custom form question responses by project.
                 </p>
                 <div className="max-h-[420px] overflow-auto">
                   <table className="w-full text-left text-xs">
@@ -1250,7 +1250,7 @@ export default function ReportsPage() {
                   Report 4: Ad Creative &amp; Form Quality Comparison
                 </h2>
                 <p className="text-xs text-[#666A6E]">
-                  Kaunse Ad creative aur Form se high-quality vs disqualified (junk) leads aa rahi hain.
+                  Compare Ad creatives and Lead Forms by qualification rate vs disqualification rate.
                 </p>
               </div>
               <div className="overflow-x-auto">

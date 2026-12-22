@@ -2,16 +2,32 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlertCircle,
+  CalendarDays,
   CheckCircle2,
   Clock,
+  Database,
+  History,
+  Link2,
+  Mail,
+  Phone,
+  Radio,
   RefreshCw,
   Search,
+  ShieldAlert,
   Sparkles,
-  X,
-  AlertCircle,
   TrendingUp,
-  Link2,
+  Trophy,
+  Users,
+  X,
 } from "lucide-react";
+
+function getInitials(name?: string | null): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 type LeadStatus = "RAW" | "QUALIFIED" | "DISQUALIFIED" | "CONVERTED";
 type SyncStatus = "PENDING" | "SYNCED" | "FAILED" | "SKIPPED";
@@ -417,29 +433,31 @@ export default function DashboardPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[#2E3133]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#2E3133]">
             Lead Funnel &amp; Parallel Sync Operations
           </h1>
-          <p className="text-sm text-[#666A6E]">
-            Real-time Meta Lead Ads ingestion running alongside your existing ERP with automated CAPI feedback.
+          <p className="mt-0.5 text-sm text-[#666A6E]">
+            Real-time Meta Lead Ads ingestion running alongside StrategicERP with automated CAPI feedback.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {lastUpdated && (
-            <span className="text-xs text-[#6B7075]">Updated {lastUpdated}</span>
+            <span className="rounded-full border border-[#E5E0D5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#6B7075] tabular-nums">
+              Updated {lastUpdated}
+            </span>
           )}
           <button
             type="button"
             onClick={() => setAutoRefresh((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
               autoRefresh
-                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#2E3133]"
+                ? "border-[#A7F3D0] bg-[#ECFDF5] text-emerald-900"
                 : "border-[#DCD6CA] bg-white text-[#666A6E]"
             }`}
           >
             <span
               className={`h-2 w-2 rounded-full ${
-                autoRefresh ? "animate-pulse bg-[#2E3133]" : "bg-[#B8AFA0]"
+                autoRefresh ? "animate-pulse bg-emerald-600" : "bg-[#B8AFA0]"
               }`}
             />
             Live: {autoRefresh ? "ON (30s)" : "OFF"}
@@ -448,16 +466,16 @@ export default function DashboardPage() {
             type="button"
             disabled={syncingMeta}
             onClick={() => void handleSyncMetaNow()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#B8660C] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#B8660C] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncingMeta ? "animate-spin" : ""}`} />
             {syncingMeta ? "Syncing Meta..." : "Sync Meta Leads"}
           </button>
           <button
             onClick={() => void loadLeads()}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#DCD6CA] bg-white px-3.5 py-2 text-sm font-medium text-[#2E3133] hover:bg-[#F3F0E8]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD6CA] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] transition-colors hover:bg-[#F3F0E8]"
           >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
         </div>
@@ -491,117 +509,184 @@ export default function DashboardPage() {
 
       {/* Funnel KPI Grid */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-[#666A6E]">Total Leads</div>
-          <div className="mt-1 text-2xl font-bold text-[#2E3133]">{funnel.total}</div>
-          <div className="mt-1 text-xs text-[#787D82]">Raw: {funnel.raw}</div>
+        <div className="gp-card p-4 transition-shadow hover:shadow-md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#666A6E]">Total Leads</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F4EFE4] text-[#2E3133]">
+              <Users className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#2E3133] tabular-nums">{funnel.total}</div>
+          <div className="mt-1 text-xs text-[#787D82]">Raw waiting: {funnel.raw}</div>
         </div>
+
         <button
           type="button"
           onClick={() => applyDatePreset(datePreset === "TODAY" ? "ALL" : "TODAY")}
           title="Click to filter Today's leads"
-          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+          className={`gp-card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
             datePreset === "TODAY"
-              ? "border-[#D97D16] bg-[#FFF5E8]"
-              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+              ? "!border-[#D97D16] !bg-[#FFF5E8] ring-2 ring-[#D97D16]/20"
+              : "hover:border-[#F0CFA3]"
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#B8660C]">Today</span>
+            <span className="text-xs font-semibold text-[#B8660C]">Today</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFF5E8] text-[#D97D16]">
+              <CalendarDays className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-[#D97D16] tabular-nums">{funnel.today}</span>
             {datePreset === "TODAY" && (
-              <span className="rounded border border-[#F0CFA3] bg-[#FFF6E9] px-1.5 py-0.5 text-[10px] font-semibold text-[#B8660C]">
+              <span className="rounded-full border border-[#F0CFA3] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#B8660C]">
                 Filtered
               </span>
             )}
           </div>
-          <div className="mt-1 text-2xl font-bold text-[#D97D16]">{funnel.today}</div>
           <div className="mt-1 text-xs text-[#787D82]">
-            {new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
+            {new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} • Click to filter
           </div>
         </button>
+
         <button
           type="button"
           onClick={() => applyDatePreset(datePreset === "YESTERDAY" ? "ALL" : "YESTERDAY")}
           title="Click to filter Yesterday's leads"
-          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+          className={`gp-card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
             datePreset === "YESTERDAY"
-              ? "border-[#D97D16] bg-[#FFF5E8]"
-              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+              ? "!border-[#D97D16] !bg-[#FFF5E8] ring-2 ring-[#D97D16]/20"
+              : "hover:border-[#F0CFA3]"
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#666A6E]">Yesterday</span>
+            <span className="text-xs font-semibold text-[#666A6E]">Yesterday</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F4EFE4] text-[#585C60]">
+              <History className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-[#2E3133] tabular-nums">{funnel.yesterday}</span>
             {datePreset === "YESTERDAY" && (
-              <span className="rounded border border-[#F0CFA3] bg-[#FFF6E9] px-1.5 py-0.5 text-[10px] font-semibold text-[#B8660C]">
+              <span className="rounded-full border border-[#F0CFA3] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#B8660C]">
                 Filtered
               </span>
             )}
           </div>
-          <div className="mt-1 text-2xl font-bold text-[#2E3133]">{funnel.yesterday}</div>
           <div className="mt-1 text-xs text-[#787D82]">
             {new Date(Date.now() - 86_400_000).toLocaleDateString("en-IN", {
               day: "2-digit",
               month: "short",
-            })}
+            })}{" "}
+            • Click to filter
           </div>
         </button>
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-[#B8660C]">Qualified</div>
-          <div className="mt-1 text-2xl font-bold text-[#D97D16]">{funnel.qualified}</div>
+
+        <div className="gp-card p-4 transition-shadow hover:shadow-md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#B8660C]">Qualified</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFF5E8] text-[#D97D16]">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#D97D16] tabular-nums">{funnel.qualified}</div>
           <div className="mt-1 text-xs text-[#787D82]">
-            {funnel.total > 0 ? `${Math.round(((funnel.qualified + funnel.converted) / funnel.total) * 100)}% qual rate` : "0%"}
+            {funnel.total > 0
+              ? `${Math.round(((funnel.qualified + funnel.converted) / funnel.total) * 100)}% qual rate`
+              : "0% qual rate"}
           </div>
         </div>
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-[#2E3133]">Converted</div>
-          <div className="mt-1 text-2xl font-bold text-[#2E3133]">{funnel.converted}</div>
+
+        <div className="gp-card p-4 transition-shadow hover:shadow-md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-emerald-800">Converted</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#ECFDF5] text-emerald-700">
+              <Trophy className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">{funnel.converted}</div>
           <div className="mt-1 text-xs text-[#787D82]">Disqualified: {funnel.disqualified}</div>
         </div>
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-[#666A6E]">ERP Synced</div>
-          <div className="mt-1 text-2xl font-bold text-[#2E3133]">{funnel.erpSynced}</div>
+
+        <div className="gp-card p-4 transition-shadow hover:shadow-md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#666A6E]">ERP Synced</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F4EFE4] text-[#2E3133]">
+              <Database className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#2E3133] tabular-nums">{funnel.erpSynced}</div>
           <div className="mt-1 text-xs text-rose-600">Failed: {funnel.erpFailed}</div>
         </div>
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-[#666A6E]">Meta CAPI Sent</div>
-          <div className="mt-1 text-2xl font-bold text-[#2E3133]">{funnel.capiSynced}</div>
+
+        <div className="gp-card p-4 transition-shadow hover:shadow-md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#666A6E]">Meta CAPI Sent</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F4EFE4] text-[#2E3133]">
+              <Radio className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#2E3133] tabular-nums">{funnel.capiSynced}</div>
           <div className="mt-1 text-xs text-rose-600">Failed: {funnel.capiFailed}</div>
         </div>
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-[#B8660C]">DLQ Queue</div>
-          <div className="mt-1 text-2xl font-bold text-[#D97D16]">{funnel.dlqCount}</div>
+
+        <div className="gp-card p-4 transition-shadow hover:shadow-md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#B8660C]">DLQ Queue</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFF5E8] text-[#D97D16]">
+              <ShieldAlert className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#D97D16] tabular-nums">{funnel.dlqCount}</div>
           <div className="mt-1 text-xs text-[#787D82]">Needs manual retry</div>
         </div>
       </div>
 
       {/* Campaign Breakdown */}
-      <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs">
-        <div className="mb-3 flex items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-[#D97D16]" />
-          <h2 className="text-sm font-semibold text-[#2E3133]">Campaign-Wise Funnel Breakdown</h2>
+      <div className="gp-card p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-[#D97D16]" />
+            <h2 className="text-sm font-semibold text-[#2E3133]">Campaign-Wise Funnel Breakdown</h2>
+          </div>
+          {campaignFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setPage(1);
+                setCampaignFilter("");
+              }}
+              className="rounded-full border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-0.5 text-[11px] font-semibold text-[#B8660C] hover:bg-[#FDE6C4]"
+            >
+              Clear campaign filter
+            </button>
+          )}
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-xs uppercase text-[#666A6E]">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E]">
               <tr>
                 <th className="px-3 py-2.5">Campaign</th>
-                <th className="px-4 py-2.5">Total</th>
-                <th className="px-4 py-2.5">Raw</th>
-                <th className="px-4 py-2.5">Qualified</th>
-                <th className="px-4 py-2.5">Converted</th>
-                <th className="px-4 py-2.5">CAPI Synced</th>
+                <th className="px-4 py-2.5 text-right">Total</th>
+                <th className="px-4 py-2.5 text-right">Raw</th>
+                <th className="px-4 py-2.5 text-right">Qualified</th>
+                <th className="px-4 py-2.5 text-right">Converted</th>
+                <th className="px-4 py-2.5 text-right">CAPI Synced</th>
+                <th className="min-w-[140px] px-4 py-2.5">Qual Progress</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EAE6DC]">
               {(data?.campaignBreakdown ?? []).length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-4 text-center text-xs text-[#787D82]">
+                  <td colSpan={7} className="py-4 text-center text-xs text-[#787D82]">
                     No campaign lead data yet.
                   </td>
                 </tr>
               ) : (
                 data?.campaignBreakdown.map((c) => {
                   const selected = campaignFilter === c.campaignId;
+                  const qualPct =
+                    c.total > 0 ? Math.round(((c.qualified + c.converted) / c.total) * 100) : 0;
                   return (
                     <tr
                       key={c.campaignId}
@@ -616,7 +701,7 @@ export default function DashboardPage() {
                         selected ? "bg-[#FFF5E8]" : "hover:bg-[#FAF8F3]"
                       }`}
                     >
-                      <td className="px-3 py-2.5 font-medium text-[#2E3133]">
+                      <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
                         {c.campaignName}
                         {selected && (
                           <span className="ml-2 rounded border border-[#F0CFA3] bg-[#FFF6E9] px-1.5 py-0.5 text-[10px] font-semibold text-[#B8660C]">
@@ -624,11 +709,32 @@ export default function DashboardPage() {
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-[#3A3D3F]">{c.total}</td>
-                      <td className="px-4 py-2.5 text-[#666A6E]">{c.raw}</td>
-                      <td className="px-4 py-2.5 font-medium text-[#D97D16]">{c.qualified}</td>
-                      <td className="px-4 py-2.5 font-medium text-[#2E3133]">{c.converted}</td>
-                      <td className="px-4 py-2.5 text-[#3A3D3F]">{c.capiSynced}</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-[#2E3133] tabular-nums">
+                        {c.total}
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-[#666A6E] tabular-nums">{c.raw}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold text-[#D97D16] tabular-nums">
+                        {c.qualified}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-semibold text-emerald-700 tabular-nums">
+                        {c.converted}
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-[#3A3D3F] tabular-nums">
+                        {c.capiSynced}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#EFECE4]">
+                            <div
+                              className="h-full rounded-full bg-[#D97D16]"
+                              style={{ width: `${qualPct}%` }}
+                            />
+                          </div>
+                          <span className="w-8 text-right font-mono text-[10px] text-[#666A6E]">
+                            {qualPct}%
+                          </span>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })
@@ -639,7 +745,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Filters + Leads Table */}
-      <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs">
+      <div className="gp-card p-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <div className="relative min-w-[240px] flex-1">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#787D82]" />
@@ -817,13 +923,20 @@ export default function DashboardPage() {
                     <td className="px-3 py-3">
                       <button
                         onClick={() => void openLeadDetail(lead.id)}
-                        className="text-left font-semibold text-[#2E3133] hover:text-[#D97D16]"
+                        className="group flex items-center gap-2.5 text-left"
                       >
-                        {lead.name ?? "Unnamed Lead"}
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#F0CFA3] bg-[#FFF5E8] text-[11px] font-bold text-[#B8660C] transition-colors group-hover:bg-[#D97D16] group-hover:text-white">
+                          {getInitials(lead.name)}
+                        </span>
+                        <div>
+                          <div className="font-semibold text-[#2E3133] group-hover:text-[#D97D16]">
+                            {lead.name ?? "Unnamed Lead"}
+                          </div>
+                          <div className="font-mono text-[11px] text-[#787D82]">
+                            {lead.leadgenId}
+                          </div>
+                        </div>
                       </button>
-                      <div className="font-mono text-[11px] text-[#787D82]">
-                        {lead.leadgenId}
-                      </div>
                     </td>
                     <td className="px-3 py-3 text-xs text-[#2E3133]">
                       <div>{lead.phone ?? lead.phone10Digit ?? "—"}</div>
@@ -926,15 +1039,23 @@ export default function DashboardPage() {
         <div className="fixed inset-0 z-50 flex justify-end bg-[#2E3133]/40 backdrop-blur-xs">
           <div className="h-full w-full max-w-xl overflow-y-auto border-l border-[#E5E0D5] bg-[#F9F8F6] p-6 shadow-2xl">
             <div className="flex items-start justify-between border-b border-[#E5E0D5] pb-4">
-              <div>
-                <h3 className="text-lg font-semibold text-[#2E3133]">
-                  {selectedLead.name ?? "Lead Details"}
-                </h3>
-                <p className="font-mono text-xs text-[#6B7075]">{selectedLead.leadgenId}</p>
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#F0CFA3] bg-[#FFF5E8] text-sm font-bold text-[#B8660C]">
+                  {getInitials(selectedLead.name)}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-lg font-bold text-[#2E3133]">
+                      {selectedLead.name ?? "Lead Details"}
+                    </h3>
+                    <LeadStatusBadge status={selectedLead.status} />
+                  </div>
+                  <p className="font-mono text-xs text-[#6B7075]">ID: {selectedLead.leadgenId}</p>
+                </div>
               </div>
               <button
                 onClick={() => setSelectedLead(null)}
-                className="rounded-lg p-1 text-[#666A6E] hover:bg-[#EAE6DC] hover:text-[#2E3133]"
+                className="rounded-lg p-1.5 text-[#666A6E] hover:bg-[#EAE6DC] hover:text-[#2E3133]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -944,79 +1065,138 @@ export default function DashboardPage() {
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => void handleUpdateStatus(selectedLead.id, "QUALIFIED")}
-                  className="rounded-lg bg-[#D97D16] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#B8660C]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#B8660C]"
                 >
+                  <Sparkles className="h-3.5 w-3.5" />
                   Mark Qualified
                 </button>
                 <button
                   onClick={() => void handleUpdateStatus(selectedLead.id, "CONVERTED")}
-                  className="rounded-lg bg-[#2E3133] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E2022]"
+                  className="rounded-lg bg-[#2E3133] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E2022]"
                 >
                   Mark Converted
                 </button>
                 <button
                   onClick={() => void handleUpdateStatus(selectedLead.id, "DISQUALIFIED")}
-                  className="rounded-lg border border-[#DCD6CA] bg-white px-3 py-1.5 text-xs font-medium text-[#4B4F53] hover:bg-[#EFECE4]"
+                  className="rounded-lg border border-[#DCD6CA] bg-white px-3.5 py-2 text-xs font-semibold text-[#4B4F53] hover:bg-[#EFECE4]"
                 >
                   Disqualify
                 </button>
                 <button
                   onClick={() => void handleResync(selectedLead.id, "BOTH")}
-                  className="rounded-lg border border-[#F0CFA3] bg-[#FFF6E9] px-3 py-1.5 text-xs font-medium text-[#B8660C] hover:bg-[#FDE6C4]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0CFA3] bg-[#FFF6E9] px-3.5 py-2 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4]"
                 >
+                  <RefreshCw className="h-3.5 w-3.5" />
                   Force Re-Sync
                 </button>
               </div>
 
-              <div className="rounded-lg border border-[#E5E0D5] bg-white p-4 space-y-2 text-xs text-[#2E3133]">
-                <div className="font-semibold text-[#2E3133]">Normalized Schema</div>
-                <div>
-                  Lead Submitted:{" "}
-                  {new Date(
-                    selectedLead.metaCreatedTime ?? selectedLead.createdAt
-                  ).toLocaleString("en-IN")}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="gp-card p-4 space-y-2 text-xs text-[#2E3133]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#B6893B]">
+                    Contact Profile
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Phone className="h-3.5 w-3.5 text-[#787D82]" />
+                    <span className="font-mono font-medium">
+                      {selectedLead.phone ?? selectedLead.phone10Digit ?? "—"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Mail className="h-3.5 w-3.5 text-[#787D82]" />
+                    <span className="truncate">{selectedLead.email ?? "—"}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#6B7075]">City:</span>{" "}
+                    <span className="font-medium">{selectedLead.city ?? "—"}</span>
+                  </div>
                 </div>
-                <div>
-                  Ingested At: {new Date(selectedLead.createdAt).toLocaleString("en-IN")}
+
+                <div className="gp-card p-4 space-y-2 text-xs text-[#2E3133]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#B6893B]">
+                    Attribution &amp; Sync
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#6B7075]">Campaign:</span>{" "}
+                    <span className="font-semibold">{selectedLead.campaignName ?? "—"}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#6B7075]">Submitted:</span>{" "}
+                    {new Date(
+                      selectedLead.metaCreatedTime ?? selectedLead.createdAt
+                    ).toLocaleString("en-IN")}
+                  </div>
+                  <div>
+                    <span className="text-[#6B7075]">ERP Lead ID:</span>{" "}
+                    <span className="font-mono">{selectedLead.erpLeadId ?? "—"}</span>
+                  </div>
                 </div>
-                <div>Email: {selectedLead.email ?? "—"}</div>
-                <div>Phone (E.164): {selectedLead.phone ?? "—"}</div>
-                <div>Phone (10-digit): {selectedLead.phone10Digit ?? "—"}</div>
-                <div>City: {selectedLead.city ?? "—"}</div>
-                <div>ERP Lead ID: {selectedLead.erpLeadId ?? "—"}</div>
-                {selectedLead.erpLastError && (
-                  <div className="text-rose-600">ERP Error: {selectedLead.erpLastError}</div>
-                )}
-                {selectedLead.capiLastError && (
-                  <div className="text-rose-600">CAPI Error: {selectedLead.capiLastError}</div>
-                )}
               </div>
 
-              <div className="rounded-lg border border-[#E5E0D5] bg-white p-4">
-                <div className="mb-2 text-xs font-semibold text-[#2E3133]">
-                  Raw Meta field_data
+              {(selectedLead.erpLastError || selectedLead.capiLastError) && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700 space-y-1">
+                  {selectedLead.erpLastError && (
+                    <div>
+                      <strong>ERP Error:</strong> {selectedLead.erpLastError}
+                    </div>
+                  )}
+                  {selectedLead.capiLastError && (
+                    <div>
+                      <strong>CAPI Error:</strong> {selectedLead.capiLastError}
+                    </div>
+                  )}
                 </div>
-                <pre className="overflow-x-auto rounded bg-[#F9F8F6] p-3 text-[11px] text-[#3A3D3F]">
+              )}
+
+              {selectedLead.customFields && Object.keys(selectedLead.customFields).length > 0 && (
+                <div className="gp-card p-4">
+                  <div className="mb-2.5 text-xs font-semibold text-[#2E3133]">
+                    Customer Form Responses
+                  </div>
+                  <div className="space-y-2">
+                    {Object.entries(selectedLead.customFields).map(([k, v]) => (
+                      <div
+                        key={k}
+                        className="rounded-lg border border-[#EAE6DC] bg-[#FAF8F3] px-3 py-2 text-xs"
+                      >
+                        <div className="text-[11px] text-[#666A6E]">
+                          {k.replace(/^_+|_+$/g, "").replace(/_/g, " ")}
+                        </div>
+                        <div className="mt-0.5 font-semibold text-[#2E3133]">
+                          {String(v).replace(/_/g, " ")}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <details className="gp-card p-4">
+                <summary className="cursor-pointer text-xs font-semibold text-[#2E3133]">
+                  Raw Meta field_data JSON ({selectedLead.rawFieldData?.length ?? 0} fields)
+                </summary>
+                <pre className="mt-3 overflow-x-auto rounded-lg bg-[#F9F8F6] p-3 text-[11px] text-[#3A3D3F]">
                   {JSON.stringify(selectedLead.rawFieldData, null, 2)}
                 </pre>
-              </div>
+              </details>
 
               <div>
-                <div className="mb-2 text-xs font-semibold text-[#2E3133]">
-                  Audit Timeline (lead_events)
+                <div className="mb-2.5 text-xs font-semibold text-[#2E3133]">
+                  Audit Timeline ({selectedLead.events.length})
                 </div>
-                <div className="space-y-2">
+                <div className="relative space-y-2.5 pl-4 before:absolute before:bottom-2 before:left-1.5 before:top-2 before:w-px before:bg-[#DFD5C0]">
                   {selectedLead.events.map((ev) => (
                     <div
                       key={ev.id}
-                      className="rounded-lg border border-[#E5E0D5] bg-white p-3 text-xs"
+                      className="relative rounded-xl border border-[#E5E0D5] bg-white p-3 text-xs shadow-2xs"
                     >
-                      <div className="flex items-center justify-between font-medium text-[#2E3133]">
+                      <span className="absolute -left-[14px] top-3.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#D97D16]" />
+                      <div className="flex items-center justify-between font-semibold text-[#2E3133]">
                         <span>
-                          {ev.eventType} <span className="text-[#6B7075]">({ev.source})</span>
+                          {ev.eventType} <span className="font-normal text-[#6B7075]">({ev.source})</span>
                         </span>
-                        <span className="text-[11px] text-[#6B7075]">
-                          {new Date(ev.createdAt).toLocaleString()}
+                        <span className="text-[11px] font-normal text-[#6B7075]">
+                          {new Date(ev.createdAt).toLocaleString("en-IN")}
                         </span>
                       </div>
                       {ev.errorMessage && (

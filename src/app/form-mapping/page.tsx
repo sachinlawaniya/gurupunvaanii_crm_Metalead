@@ -197,7 +197,7 @@ export default function FormMappingPage() {
         json = text ? (JSON.parse(text) as typeof json) : {};
       } catch {
         throw new Error(
-          `Server error (${res.status}). Agar local dev server chal raha hai toh Ctrl+C karke npm run dev restart karein.`
+          `Server error (${res.status}). If the local dev server is running, restart it with npm run dev.`
         );
       }
 
@@ -213,15 +213,15 @@ export default function FormMappingPage() {
       if (json.syncWarning) {
         setBanner({
           type: "warn",
-          text: `Saved forms loaded, lekin Meta auto-sync warning: ${json.syncWarning}`,
+          text: `Saved forms loaded, but Meta auto-sync reported: ${json.syncWarning}`,
         });
       } else if (syncFromMeta) {
         setBanner({
           type: "info",
           text:
             (json.newFormsCount ?? 0) > 0
-              ? `Meta se ${json.syncedCount ?? 0} forms sync hue — ${json.newFormsCount} naye form(s) top par add kiye gaye hain!`
-              : `Meta se ${json.syncedCount ?? 0} forms auto-sync ho gaye (latest top par).`,
+              ? `Synced ${json.syncedCount ?? 0} forms from Meta — ${json.newFormsCount} new form(s) added to the top.`
+              : `Synced ${json.syncedCount ?? 0} forms from Meta (latest forms on top).`,
         });
       }
     } catch (err) {
@@ -279,7 +279,7 @@ export default function FormMappingPage() {
       setNewProjectName("");
       setBanner({
         type: "info",
-        text: `Project "${created.name}" dropdown mein add ho gaya hai!`,
+        text: `Project "${created.name}" added to the dropdown list.`,
       });
     } catch (err) {
       setBanner({
@@ -339,7 +339,7 @@ export default function FormMappingPage() {
     if (!draft.projectName.trim() || !draft.erpSource.trim() || !draft.erpSourceName.trim()) {
       setBanner({
         type: "warn",
-        text: `"${row.formName ?? row.formId}" save karne ke liye Project Name, ERP Source, aur ERP Source Name teeno bharna zaroori hai.`,
+        text: `To save "${row.formName ?? row.formId}", please fill Project Name, ERP Source, and ERP Source Name.`,
       });
       return;
     }
@@ -446,16 +446,16 @@ export default function FormMappingPage() {
         <div>
           <div className="flex items-center gap-2">
             <FileSpreadsheet className="h-5 w-5 text-[#D97D16]" />
-            <h1 className="text-2xl font-semibold tracking-tight text-[#2E3133]">
+            <h1 className="text-2xl font-bold tracking-tight text-[#2E3133]">
               Form Mapping (Meta → ERP)
             </h1>
           </div>
-          <p className="mt-1 text-sm text-[#666A6E]">
-            Meta ke saare Lead Forms auto-sync hokar latest-first order mein dikhte hain. Har form ka exact{" "}
+          <p className="mt-0.5 text-sm text-[#666A6E]">
+            All Meta Lead Forms auto-sync in latest-first order. Map each form&apos;s exact{" "}
             <strong className="text-[#2E3133]">Project Name</strong>,{" "}
             <strong className="text-[#2E3133]">ERP Source</strong>,{" "}
-            <strong className="text-[#2E3133]">ERP Source Name</strong> aur{" "}
-            <strong className="text-[#2E3133]">ERP Source Description</strong> map karein.
+            <strong className="text-[#2E3133]">ERP Source Name</strong>, and{" "}
+            <strong className="text-[#2E3133]">ERP Source Description</strong>.
           </p>
         </div>
 
@@ -488,7 +488,7 @@ export default function FormMappingPage() {
                 Project Dropdown List Manager
               </div>
               <div className="text-[11px] text-[#666A6E]">
-                Naya project add karein — ye turant sabhi rows ke Project Name dropdown mein dikhne lagega.
+                Add a new project — it immediately appears in every row&apos;s Project Name dropdown.
               </div>
             </div>
             <button
@@ -508,7 +508,7 @@ export default function FormMappingPage() {
               type="text"
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
-              placeholder="Naya Project Name likhein (e.g. Guru Punvaanii Enclave)..."
+              placeholder="Enter new Project Name (e.g. Guru Punvaanii Enclave)..."
               className="min-w-[260px] flex-1 rounded-lg border border-[#DCD6CA] bg-white px-3 py-2 text-xs text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
             />
             <button
@@ -566,54 +566,54 @@ export default function FormMappingPage() {
         <button
           type="button"
           onClick={() => setStatusFilter("ALL")}
-          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+          className={`gp-card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
             statusFilter === "ALL"
-              ? "border-[#D97D16] bg-[#FFF5E8]"
-              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+              ? "!border-[#D97D16] !bg-[#FFF5E8] ring-2 ring-[#D97D16]/20"
+              : "hover:border-[#F0CFA3]"
           }`}
         >
-          <div className="text-xs font-medium text-[#666A6E]">Total Meta Forms</div>
-          <div className="mt-1 text-2xl font-bold text-[#2E3133]">{stats.total}</div>
-          <div className="mt-1 text-xs text-[#787D82]">Latest Meta forms top par</div>
+          <div className="text-xs font-semibold text-[#666A6E]">Total Meta Forms</div>
+          <div className="mt-1.5 text-2xl font-bold text-[#2E3133] tabular-nums">{stats.total}</div>
+          <div className="mt-1 text-xs text-[#787D82]">Latest Meta forms on top</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter(statusFilter === "MAPPED" ? "ALL" : "MAPPED")}
-          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+          className={`gp-card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
             statusFilter === "MAPPED"
-              ? "border-emerald-500 bg-emerald-50"
-              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+              ? "!border-emerald-500 !bg-emerald-50 ring-2 ring-emerald-500/20"
+              : "hover:border-emerald-300"
           }`}
         >
-          <div className="text-xs font-medium text-emerald-700">ERP Mapped</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-700">{stats.mapped}</div>
+          <div className="text-xs font-semibold text-emerald-700">ERP Mapped</div>
+          <div className="mt-1.5 text-2xl font-bold text-emerald-700 tabular-nums">{stats.mapped}</div>
           <div className="mt-1 text-xs text-[#787D82]">Ready for ERP lead insert</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter(statusFilter === "PENDING" ? "ALL" : "PENDING")}
-          className={`rounded-xl border p-4 text-left shadow-xs transition-colors ${
+          className={`gp-card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
             statusFilter === "PENDING"
-              ? "border-[#D97D16] bg-[#FFF5E8]"
-              : "border-[#E5E0D5] bg-white hover:bg-[#FAF8F3]"
+              ? "!border-[#D97D16] !bg-[#FFF5E8] ring-2 ring-[#D97D16]/20"
+              : "hover:border-[#F0CFA3]"
           }`}
         >
-          <div className="text-xs font-medium text-[#B8660C]">Pending ERP Mapping</div>
-          <div className="mt-1 text-2xl font-bold text-[#D97D16]">{stats.pending}</div>
+          <div className="text-xs font-semibold text-[#B8660C]">Pending ERP Mapping</div>
+          <div className="mt-1.5 text-2xl font-bold text-[#D97D16] tabular-nums">{stats.pending}</div>
           <div className="mt-1 text-xs text-[#787D82]">Click to filter unmapped forms</div>
         </button>
 
-        <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 text-left shadow-xs">
-          <div className="text-xs font-medium text-emerald-800">Auto-Send to ERP ON</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-800">{stats.erpActive}</div>
-          <div className="mt-1 text-xs text-emerald-700">Sirf ON forms ERP mein jayenge</div>
+        <div className="gp-card !border-[#A7F3D0] !bg-[#ECFDF5] p-4 text-left">
+          <div className="text-xs font-semibold text-emerald-800">Auto-Send to ERP ON</div>
+          <div className="mt-1.5 text-2xl font-bold text-emerald-800 tabular-nums">{stats.erpActive}</div>
+          <div className="mt-1 text-xs text-emerald-700">Only ON forms sync to ERP</div>
         </div>
       </div>
 
       {/* Search & Filter */}
-      <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs">
+      <div className="gp-card p-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <div className="relative min-w-[260px] flex-1">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#787D82]" />

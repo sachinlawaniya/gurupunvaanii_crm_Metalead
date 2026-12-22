@@ -110,10 +110,10 @@ export default function MonitoringPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-[#2E3133]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#2E3133]">
             Webhook Logs, Rate-Limit Monitor &amp; Reconciliation
           </h1>
-          <p className="text-sm text-[#666A6E]">
+          <p className="mt-0.5 text-sm text-[#666A6E]">
             Inspect raw Meta/ERP webhooks, `X-App-Usage` API quota pressure, DLQ items, and run 48h backfill.
           </p>
         </div>
@@ -144,7 +144,7 @@ export default function MonitoringPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Meta Rate Limit Monitor */}
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs space-y-4">
+        <div className="gp-card p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Gauge className="h-4 w-4 text-[#D97D16]" />
             <h2 className="text-sm font-semibold text-[#2E3133]">
@@ -169,7 +169,7 @@ export default function MonitoringPage() {
         </div>
 
         {/* BullMQ Queue Status */}
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs space-y-3">
+        <div className="gp-card p-5 space-y-3">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-[#2E3133]" />
             <h2 className="text-sm font-semibold text-[#2E3133]">BullMQ / Redis Queue Health</h2>
@@ -203,7 +203,7 @@ export default function MonitoringPage() {
       </div>
 
       {/* DLQ Section */}
-      <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs">
+      <div className="gp-card p-5">
         <div className="mb-3 flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-[#D97D16]" />
           <h2 className="text-sm font-semibold text-[#2E3133]">Dead Letter Queue (DLQ) Leads</h2>
@@ -239,7 +239,7 @@ export default function MonitoringPage() {
       </div>
 
       {/* Webhook Logs */}
-      <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs">
+      <div className="gp-card p-5">
         <h2 className="mb-3 text-sm font-semibold text-[#2E3133]">Recent Webhook Logs</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
