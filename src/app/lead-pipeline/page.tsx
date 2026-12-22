@@ -105,9 +105,11 @@ export default function LeadPipelinePage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const q = params.get("search");
     const cid = params.get("campaignId");
     const erp = params.get("erpSyncStatus");
     const capi = params.get("capiSyncStatus");
+    if (q) setSearch(q);
     if (cid) setCampaignFilter(cid);
     if (erp) setErpFilter(erp);
     if (capi) setCapiFilter(capi);
