@@ -15,6 +15,7 @@ import {
   Link2,
   LogOut,
   Menu,
+  Radio,
   ShieldCheck,
   TrendingUp,
   Users,
@@ -61,10 +62,18 @@ const WORKSPACE_NAV: NavItem[] = [
   },
   {
     href: "/lead-dashboard",
+    matchPaths: ["/lead-dashboard", "/lead-pipeline"],
     label: "Lead Dashboard",
     icon: Users,
     iconIdleClass: "bg-sky-50 text-sky-600 ring-1 ring-sky-200/70",
     iconActiveClass: "bg-sky-600 text-white shadow-xs",
+  },
+  {
+    href: "/capi-feedback",
+    label: "CAPI & ERP Status",
+    icon: Radio,
+    iconIdleClass: "bg-fuchsia-50 text-fuchsia-600 ring-1 ring-fuchsia-200/70",
+    iconActiveClass: "bg-fuchsia-600 text-white shadow-xs",
   },
   {
     href: "/campaign-performance",
@@ -125,6 +134,8 @@ const INTEGRATION_NAV: NavItem[] = [
 const BREADCRUMBS: Record<string, { group: string; page: string }> = {
   "/": { group: "Workspace", page: "Overview" },
   "/lead-dashboard": { group: "Workspace", page: "Lead Dashboard" },
+  "/lead-pipeline": { group: "Workspace", page: "Lead Dashboard" },
+  "/capi-feedback": { group: "Workspace", page: "CAPI & ERP Status" },
   "/campaign-performance": { group: "Workspace", page: "Campaign Performance" },
   "/form-mapping": { group: "Workspace", page: "Form Mapping" },
   "/reports": { group: "Workspace", page: "Reports" },

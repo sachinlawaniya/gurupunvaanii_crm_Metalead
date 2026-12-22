@@ -15,6 +15,7 @@ export interface DeliverCapiInput {
   leadId: string;
   leadgenId: string;
   status: "QUALIFIED" | "CONVERTED";
+  eventNameOverride?: string;
   attempt?: number;
   maxAttempts?: number;
   source?: "WORKER" | "DASHBOARD" | "ERP_WEBHOOK";
@@ -63,7 +64,9 @@ export async function deliverCapiEventForLead(
 
   const { token } = await getActiveMetaUserToken(lead.connectionId);
   const eventTimeUnix = Math.floor(Date.now() / 1000);
-  const eventName = status === "CONVERTED" ? "Purchase" : "QualifiedLead";
+  const eventName =
+    input.eventNameOverride?.trim() ||
+    (status === "CONVERTED" ? "Purchase" : "QualifiedLead");
 
   const userData: Record<string, unknown> = {
     lead_id: lead.leadgenId,
@@ -77,9 +80,10 @@ export async function deliverCapiEventForLead(
   }
 
   const customData: Record<string, unknown> = {
-    lead_event_source: "Growthora Meta Lead CRM",
+    lead_event_source: "LeadFlow by Guru Punvaanii",
     event_source: "crm",
     crm_status: status,
+    ...(lead.erpStatus ? { erp_status: lead.erpStatus } : {}),
   };
   if (status === "CONVERTED" && lead.conversionValue !== null && lead.conversionValue !== undefined) {
     customData.value = lead.conversionValue;

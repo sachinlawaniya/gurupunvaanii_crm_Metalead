@@ -1,149 +1,181 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { LeadStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { enqueueCapiSync } from "@/lib/queues";
+import { processIncomingErpStatus } from "@/lib/erp-return";
 import { logger } from "@/lib/logger";
 
-const erpReturnSchema = z.object({
-  leadgen_id: z.string().min(1),
-  status: z.enum(["QUALIFIED", "DISQUALIFIED", "CONVERTED"]),
-  erp_lead_id: z.string().optional(),
+function pickString(obj: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim().length > 0) return val.trim();
+    if (typeof val === "number") return String(val);
+  }
+  return undefined;
+}
+
+const normalizedErpSchema = z.object({
+  name: z.string().optional(),
+  projectName: z.string().optional(),
+  mobile: z.string().optional(),
+  erpStatus: z.string().min(1, "ERP status is required"),
+  erpLeadId: z.string().optional(),
+  leadgenId: z.string().optional(),
+  remarks: z.string().optional(),
   value: z.number().nonnegative().optional(),
   currency: z.string().length(3).optional(),
-  notes: z.string().optional(),
-  metadata: z.record(z.unknown()).optional(),
 });
 
-/**
- * Phase 5: ERP Return Webhook (POST /api/webhooks/erp)
- * Receives lead qualification/conversion updates from the existing ERP and triggers Meta CAPI for CRM.
- */
-export async function POST(request: NextRequest) {
+function safeSecretMatch(provided: string | null | undefined, expected: string): boolean {
+  if (!provided) return false;
+  const a = Buffer.from(provided.trim(), "utf8");
+  const b = Buffer.from(expected.trim(), "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function handleErpWebhook(
+  request: NextRequest,
+  rawObj: Record<string, unknown>
+) {
   const startedAt = Date.now();
-  const expectedSecret = getEnv().ERP_RETURN_WEBHOOK_SECRET;
-  const providedSecret = request.headers.get("x-erp-webhook-secret");
+  const rawSecret = getEnv().ERP_RETURN_WEBHOOK_SECRET;
+  const expectedSecret =
+    rawSecret && !rawSecret.startsWith("your_") ? rawSecret.trim() : undefined;
 
-  if (expectedSecret && providedSecret !== expectedSecret) {
-    return NextResponse.json({ error: "Unauthorized ERP webhook" }, { status: 401 });
+  if (!expectedSecret) {
+    return NextResponse.json(
+      { error: "ERP_RETURN_WEBHOOK_SECRET is not configured on the server." },
+      { status: 503 }
+    );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  const urlParams = new URL(request.url).searchParams;
+  const bearerHeader = request.headers.get("authorization");
+  const bearerToken = bearerHeader?.toLowerCase().startsWith("bearer ")
+    ? bearerHeader.slice(7).trim()
+    : null;
+
+  const providedSecret =
+    request.headers.get("x-erp-webhook-secret") ??
+    request.headers.get("x-api-key") ??
+    bearerToken ??
+    urlParams.get("secret") ??
+    urlParams.get("key") ??
+    urlParams.get("token");
+
+  if (!safeSecretMatch(providedSecret, expectedSecret)) {
+    return NextResponse.json(
+      { error: "Unauthorized: invalid or missing webhook key." },
+      { status: 401 }
+    );
   }
 
-  const parsed = erpReturnSchema.safeParse(body);
+  const candidate = {
+    name: pickString(rawObj, ["name", "clientname", "client_name", "lead_name", "full_name"]),
+    projectName: pickString(rawObj, ["project_name", "projectName", "projectname", "project"]),
+    mobile: pickString(rawObj, ["mobile", "mobile_no", "mobilenumber", "phone", "phone_number"]),
+    erpStatus: pickString(rawObj, [
+      "analysis_parameter",
+      "analysisParameter",
+      "parameter",
+      "status",
+      "erp_status",
+      "erpStatus",
+      "stage",
+      "lead_status",
+    ]),
+    erpLeadId: pickString(rawObj, ["erp_lead_id", "erpLeadId", "lead_id", "ref_no", "id"]),
+    leadgenId: pickString(rawObj, ["leadgen_id", "leadgenId", "meta_lead_id"]),
+    remarks: pickString(rawObj, ["remarks", "notes", "comments", "customercomments"]),
+    value:
+      typeof rawObj.value === "number"
+        ? rawObj.value
+        : typeof rawObj.value === "string" && rawObj.value.trim()
+          ? Number(rawObj.value)
+          : undefined,
+    currency: pickString(rawObj, ["currency"]),
+  };
+
+  const parsed = normalizedErpSchema.safeParse(candidate);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { leadgen_id, status, erp_lead_id, value, currency, notes, metadata } = parsed.data;
-
   const webhookLog = await prisma.webhookLog.create({
     data: {
       source: "ERP",
-      eventType: `erp_status_${status.toLowerCase()}`,
-      leadgenId: leadgen_id,
+      eventType: `erp_status_${parsed.data.erpStatus.toLowerCase().slice(0, 40)}`,
+      leadgenId: parsed.data.leadgenId ?? parsed.data.erpLeadId ?? parsed.data.mobile ?? null,
       signatureValid: true,
       status: "QUEUED",
       httpStatus: 200,
-      rawPayload: body as object,
+      rawPayload: rawObj as object,
     },
   });
 
-  const lead = await prisma.lead.findUnique({ where: { leadgenId: leadgen_id } });
-  if (!lead) {
-    await prisma.webhookLog.update({
-      where: { id: webhookLog.id },
-      data: {
-        status: "FAILED",
-        httpStatus: 404,
-        latencyMs: Date.now() - startedAt,
-        errorMessage: `Lead not found for leadgen_id=${leadgen_id}`,
-      },
-    });
-    return NextResponse.json({ error: "Lead not found", leadgen_id }, { status: 404 });
-  }
-
-  const nextStatus = status as LeadStatus;
-  const shouldTriggerCapi = nextStatus === "QUALIFIED" || nextStatus === "CONVERTED";
-
-  const outboxEvent = await prisma.$transaction(async (tx) => {
-    await tx.lead.update({
-      where: { id: lead.id },
-      data: {
-        status: nextStatus,
-        erpLeadId: erp_lead_id ?? lead.erpLeadId,
-        conversionValue: value ?? lead.conversionValue,
-        currency: currency ?? lead.currency,
-        capiSyncStatus: shouldTriggerCapi ? "PENDING" : lead.capiSyncStatus,
-      },
-    });
-
-    await tx.leadEvent.create({
-      data: {
-        leadId: lead.id,
-        eventType: "ERP_STATUS_RETURN",
-        source: "ERP_WEBHOOK",
-        payload: {
-          previousStatus: lead.status,
-          newStatus: nextStatus,
-          erp_lead_id,
-          value,
-          currency,
-          notes,
-          metadata: metadata ?? null,
-        } as object,
-      },
-    });
-
-    if (!shouldTriggerCapi) return null;
-
-    return tx.outboxEvent.create({
-      data: {
-        aggregateId: lead.id,
-        eventType: "DISPATCH_CAPI_SYNC",
-        payload: {
-          leadId: lead.id,
-          leadgenId: lead.leadgenId,
-          status: nextStatus,
-        },
-      },
-    });
+  const result = await processIncomingErpStatus({
+    ...parsed.data,
+    rawPayload: rawObj,
   });
-
-  if (outboxEvent && (nextStatus === "QUALIFIED" || nextStatus === "CONVERTED")) {
-    await enqueueCapiSync({
-      leadId: lead.id,
-      leadgenId: lead.leadgenId,
-      status: nextStatus,
-      outboxEventId: outboxEvent.id,
-    });
-    await prisma.outboxEvent.update({
-      where: { id: outboxEvent.id },
-      data: { status: "DISPATCHED", dispatchedAt: new Date() },
-    });
-  }
 
   await prisma.webhookLog.update({
     where: { id: webhookLog.id },
     data: {
-      status: "PROCESSED",
+      leadgenId: result.leadgenId ?? webhookLog.leadgenId,
+      status: result.matched ? "PROCESSED" : "FAILED",
+      httpStatus: result.matched ? 200 : 404,
       latencyMs: Date.now() - startedAt,
+      errorMessage: result.matched ? null : result.verificationNotes,
     },
   });
 
-  logger.info({ leadId: lead.id, leadgenId: leadgen_id, status: nextStatus }, "Processed ERP return webhook");
+  logger.info(
+    {
+      matched: result.matched,
+      leadgenId: result.leadgenId,
+      erpStatus: parsed.data.erpStatus,
+      verificationStatus: result.verificationStatus,
+      capiTriggered: result.capiTriggered,
+    },
+    "Processed StrategicERP return webhook"
+  );
 
-  return NextResponse.json({
-    ok: true,
-    leadId: lead.id,
-    leadgenId: leadgen_id,
-    status: nextStatus,
-    capiQueued: shouldTriggerCapi,
-  });
+  return NextResponse.json(
+    {
+      ok: result.matched,
+      ...result,
+    },
+    { status: result.matched ? 200 : 404 }
+  );
+}
+
+/**
+ * StrategicERP Return Webhook (POST JSON/form or GET query params)
+ * Receives Name, Project Name, Mobile No, and ERP Status -> verifies parameters -> updates stage -> sends CAPI per configurable rules.
+ */
+export async function POST(request: NextRequest) {
+  const contentType = request.headers.get("content-type") ?? "";
+  let rawObj: Record<string, unknown> = {};
+
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const text = await request.text();
+    const params = new URLSearchParams(text);
+    rawObj = Object.fromEntries(params.entries());
+  } else {
+    try {
+      rawObj = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON or form payload" }, { status: 400 });
+    }
+  }
+
+  return handleErpWebhook(request, rawObj);
+}
+
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const rawObj = Object.fromEntries(searchParams.entries());
+  return handleErpWebhook(request, rawObj);
 }

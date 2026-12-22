@@ -174,9 +174,14 @@ model Lead {
   customFields     Json?
   rawFieldData     Json
   metaCreatedTime  DateTime?
-  status           LeadStatus  @default(RAW)
-  erpLeadId        String?
-  erpSyncStatus    SyncStatus  @default(PENDING)
+  status                LeadStatus  @default(RAW)
+  erpLeadId             String?
+  erpStatus             String?
+  erpProjectName        String?
+  erpStatusUpdatedAt    DateTime?
+  erpVerificationStatus String?
+  erpVerificationNotes  String?
+  erpSyncStatus         SyncStatus  @default(PENDING)
   erpInDlq         Boolean     @default(false)
   erpSyncAttempts  Int         @default(0)
   erpLastError     String?
@@ -245,4 +250,19 @@ model MetaRateLimitLog {
 
   @@index([recordedAt(sort: Desc)])
   @@map("meta_rate_limit_logs")
+}
+
+model ErpStatusRule {
+  id            String     @id @default(cuid())
+  erpStatus     String     @unique
+  crmStage      LeadStatus @default(RAW)
+  sendToCapi    Boolean    @default(false)
+  capiEventName String     @default("QualifiedLead")
+  description   String?
+  isActive      Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([isActive, sendToCapi])
+  @@map("erp_status_rules")
 }

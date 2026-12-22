@@ -1,0 +1,998 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  CheckCircle2,
+  Copy,
+  Database,
+  Play,
+  Plus,
+  Radio,
+  RefreshCw,
+  Save,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Trash2,
+  Webhook,
+} from "lucide-react";
+import {
+  EmptyState,
+  LeadStatusBadge,
+  LeadStatusValue,
+  PageHeader,
+  SectionCard,
+  SkeletonBlock,
+  SyncStatusBadge,
+  SyncStatusValue,
+} from "@/components/leadflow/ui";
+import { HorizontalScrollTable } from "@/components/leadflow/HorizontalScrollTable";
+
+type TabId = "leads" | "rules" | "webhook";
+
+interface ErpStatusRule {
+  id: string;
+  erpStatus: string;
+  crmStage: LeadStatusValue;
+  sendToCapi: boolean;
+  capiEventName: string;
+  description: string | null;
+  isActive: boolean;
+}
+
+interface CapiLeadRow {
+  id: string;
+  leadgenId: string;
+  name: string | null;
+  phone: string | null;
+  phone10Digit: string | null;
+  email: string | null;
+  campaignName: string | null;
+  platform: string | null;
+  status: LeadStatusValue;
+  erpLeadId: string | null;
+  erpStatus: string | null;
+  erpProjectName: string | null;
+  erpStatusUpdatedAt: string | null;
+  erpVerificationStatus: string | null;
+  erpVerificationNotes: string | null;
+  capiSyncStatus: SyncStatusValue;
+  capiInDlq: boolean;
+  capiLastError: string | null;
+  capiSyncedAt: string | null;
+  capiEventsSent: number;
+  mappedProjectName: string | null;
+  mappedFormName: string | null;
+  ruleMatched: {
+    erpStatus: string;
+    crmStage: LeadStatusValue;
+    sendToCapi: boolean;
+    capiEventName: string;
+  } | null;
+  metaCreatedTime: string | null;
+  createdAt: string;
+}
+
+interface ErpWebhookLog {
+  id: string;
+  eventType: string;
+  leadgenId: string | null;
+  status: string;
+  httpStatus: number;
+  latencyMs: number | null;
+  errorMessage: string | null;
+  rawPayload: unknown;
+  receivedAt: string;
+}
+
+interface DashboardResponse {
+  summary: {
+    erpUpdatedCount: number;
+    verifiedCount: number;
+    capiSyncedCount: number;
+    capiFailedCount: number;
+    activeCapiRulesCount: number;
+    unmatchedWebhookCount: number;
+  };
+  leads: CapiLeadRow[];
+  rules: ErpStatusRule[];
+  recentErpWebhooks: ErpWebhookLog[];
+}
+
+export default function CapiFeedbackDashboardPage() {
+  const [activeTab, setActiveTab] = useState<TabId>("leads");
+  const [data, setData] = useState<DashboardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Filters
+  const [search, setSearch] = useState("");
+  const [onlyErpUpdated, setOnlyErpUpdated] = useState(false);
+  const [verificationFilter, setVerificationFilter] = useState("");
+  const [capiFilter, setCapiFilter] = useState("");
+  const [busyLeadId, setBusyLeadId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Rule drafts
+  const [ruleDrafts, setRuleDrafts] = useState<Record<string, ErpStatusRule>>({});
+  const [savingRuleId, setSavingRuleId] = useState<string | null>(null);
+  const [newRuleStatus, setNewRuleStatus] = useState("");
+  const [newRuleStage, setNewRuleStage] = useState<LeadStatusValue>("QUALIFIED");
+  const [newRuleCapi, setNewRuleCapi] = useState(true);
+  const [newRuleEvent, setNewRuleEvent] = useState("QualifiedLead");
+  const [newRuleDesc, setNewRuleDesc] = useState("");
+  const [creatingRule, setCreatingRule] = useState(false);
+
+  // Webhook simulator
+  const [simSecret, setSimSecret] = useState("");
+  const [simName, setSimName] = useState("");
+  const [simProject, setSimProject] = useState("");
+  const [simMobile, setSimMobile] = useState("");
+  const [simStatus, setSimStatus] = useState("Site Visited");
+  const [simErpId, setSimErpId] = useState("");
+  const [simRunning, setSimRunning] = useState(false);
+  const [simOutput, setSimOutput] = useState<string | null>(null);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  const showToast = (text: string, type: "ok" | "err" = "ok") => {
+    setNotice({ text, type });
+    setTimeout(() => setNotice(null), 5000);
+  };
+
+  const loadDashboard = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      if (onlyErpUpdated) params.set("onlyErpUpdated", "true");
+      if (verificationFilter) params.set("verification", verificationFilter);
+      if (capiFilter) params.set("capiStatus", capiFilter);
+
+      const res = await fetch(`/api/capi-dashboard?${params.toString()}`);
+      if (!res.ok) throw new Error(`Failed to load CAPI dashboard (${res.status})`);
+      const json = (await res.json()) as DashboardResponse;
+      setData(json);
+
+      const draftMap: Record<string, ErpStatusRule> = {};
+      for (const r of json.rules) {
+        draftMap[r.id] = { ...r };
+      }
+      setRuleDrafts(draftMap);
+      window.dispatchEvent(new CustomEvent("leadflow:updated"));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to load data", "err");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [search, onlyErpUpdated, verificationFilter, capiFilter]);
+
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  const handleRetryCapi = async (leadId: string) => {
+    if (busyLeadId) return;
+    setBusyLeadId(leadId);
+    try {
+      const res = await fetch(`/api/leads/${leadId}/resync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "CAPI", force: false }),
+      });
+      const json = (await res.json()) as { queued?: string[]; errors?: string[]; error?: string };
+      if (!res.ok) throw new Error(json.error ?? "CAPI sync failed");
+      if (json.errors?.length) {
+        showToast(json.errors.join("; "), "err");
+      } else {
+        showToast(`Meta CAPI sync: ${(json.queued ?? []).join(", ") || "completed"}`);
+      }
+      await loadDashboard();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "CAPI sync failed", "err");
+    } finally {
+      setBusyLeadId(null);
+    }
+  };
+
+  const updateRuleDraft = (id: string, patch: Partial<ErpStatusRule>) => {
+    setRuleDrafts((prev) => ({
+      ...prev,
+      [id]: { ...prev[id], ...patch },
+    }));
+  };
+
+  const handleSaveRule = async (id: string) => {
+    const draft = ruleDrafts[id];
+    if (!draft) return;
+    setSavingRuleId(id);
+    try {
+      const res = await fetch("/api/capi-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(draft),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: unknown };
+      if (!res.ok) throw new Error("Failed to save rule");
+      showToast(`Saved CAPI rule for "${draft.erpStatus}"`);
+      await loadDashboard();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to save rule", "err");
+    } finally {
+      setSavingRuleId(null);
+    }
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRuleStatus.trim() || creatingRule) return;
+    setCreatingRule(true);
+    try {
+      const res = await fetch("/api/capi-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          erpStatus: newRuleStatus.trim(),
+          crmStage: newRuleStage,
+          sendToCapi: newRuleCapi,
+          capiEventName: newRuleEvent.trim() || "QualifiedLead",
+          description: newRuleDesc.trim() || null,
+          isActive: true,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to add ERP status rule");
+      setNewRuleStatus("");
+      setNewRuleDesc("");
+      showToast("ERP status rule added.");
+      await loadDashboard();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to add rule", "err");
+    } finally {
+      setCreatingRule(false);
+    }
+  };
+
+  const handleDeleteRule = async (rule: ErpStatusRule) => {
+    await fetch(`/api/capi-rules?id=${encodeURIComponent(rule.id)}`, { method: "DELETE" });
+    showToast(`Deleted rule "${rule.erpStatus}".`);
+    await loadDashboard();
+  };
+
+  const handleRunSimulator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (simRunning || !simStatus.trim()) return;
+    setSimRunning(true);
+    setSimOutput(null);
+    try {
+      const res = await fetch("/api/webhooks/erp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(simSecret.trim() ? { "x-erp-webhook-secret": simSecret.trim() } : {}),
+        },
+        body: JSON.stringify({
+          name: simName.trim() || undefined,
+          project_name: simProject.trim() || undefined,
+          mobile: simMobile.trim() || undefined,
+          analysis_parameter: simStatus.trim(),
+          erp_lead_id: simErpId.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      setSimOutput(JSON.stringify(json, null, 2));
+      await loadDashboard();
+    } finally {
+      setSimRunning(false);
+    }
+  };
+
+  const webhookUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/api/webhooks/erp`
+      : "https://leadflow.gurupunvaanii.in/api/webhooks/erp";
+
+  const summary = data?.summary;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="CAPI & ERP Status Dashboard"
+        subtitle="Verified StrategicERP return statuses, stage mapping rules, and automated Meta Conversions API feedback."
+        actions={
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void loadDashboard()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        }
+      />
+
+      {notice && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            notice.type === "err"
+              ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
+              : "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* Summary KPI Row */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#666A6E]">
+            <span>ERP Status Received</span>
+            <Database className="h-4 w-4 text-[#D97D16]" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#2E3133] tabular-nums">
+            {summary?.erpUpdatedCount ?? 0}
+          </div>
+          <div className="mt-1 text-[11px] text-[#666A6E]">
+            Unmatched webhooks: {summary?.unmatchedWebhookCount ?? 0}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#666A6E]">
+            <span>Parameter Verified</span>
+            <ShieldCheck className="h-4 w-4 text-[#059669]" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#059669] tabular-nums">
+            {summary?.verifiedCount ?? 0}
+          </div>
+          <div className="mt-1 text-[11px] text-[#666A6E]">
+            Mobile + Project + Name check
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#666A6E]">
+            <span>CAPI Active Rules</span>
+            <Settings2 className="h-4 w-4 text-[#D97D16]" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#D97D16] tabular-nums">
+            {summary?.activeCapiRulesCount ?? 0}
+          </div>
+          <div className="mt-1 text-[11px] text-[#666A6E]">
+            ERP statuses enabled for Meta
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#E5E0D5] bg-white p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#666A6E]">
+            <span>Meta CAPI Sent</span>
+            <Radio className="h-4 w-4 text-[#059669]" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-[#059669] tabular-nums">
+            {summary?.capiSyncedCount ?? 0}
+          </div>
+          <div className="mt-1 text-[11px] text-[#E11D48]">
+            Failed: {summary?.capiFailedCount ?? 0}
+          </div>
+        </div>
+      </div>
+
+      {/* Sub-Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E0D5] pb-3">
+        {[
+          { id: "leads" as const, label: "1. Lead Full Status (ERP ↔ CAPI)", icon: Radio },
+          {
+            id: "rules" as const,
+            label: `2. Status Configuration Table (${data?.rules.length ?? 0})`,
+            icon: Settings2,
+          },
+          { id: "webhook" as const, label: "3. ERP Webhook & Test Simulator", icon: Webhook },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                active
+                  ? "border border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+                  : "border border-[#E5E0D5] bg-white text-[#666A6E] hover:text-[#2E3133]"
+              }`}
+            >
+              <Icon className={`h-3.5 w-3.5 ${active ? "text-[#D97D16]" : ""}`} />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {loading && !data ? (
+        <SkeletonBlock className="h-72" />
+      ) : (
+        <>
+          {/* TAB 1: FULL LEAD STATUS + CAPI */}
+          {activeTab === "leads" && (
+            <SectionCard
+              title="Lead Full Status (Synced with StrategicERP)"
+              subtitle="Shows live ERP status, parameter verification, mapped stage, CAPI rule decision, and Meta CAPI delivery status."
+            >
+              <div className="mb-4 flex flex-wrap items-center gap-2.5">
+                <div className="relative min-w-[230px] flex-1">
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#666A6E]" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name, mobile, project, ERP status, ID..."
+                    className="w-full rounded-lg border border-[#E5E0D5] bg-white py-2 pl-9 pr-3 text-sm text-[#2E3133] placeholder-[#666A6E] focus:border-[#D97D16] focus:outline-none"
+                  />
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#2E3133]">
+                  <input
+                    type="checkbox"
+                    checked={onlyErpUpdated}
+                    onChange={(e) => setOnlyErpUpdated(e.target.checked)}
+                    className="accent-[#D97D16]"
+                  />
+                  Only ERP status received
+                </label>
+
+                <select
+                  aria-label="Filter by verification"
+                  value={verificationFilter}
+                  onChange={(e) => setVerificationFilter(e.target.value)}
+                  className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+                >
+                  <option value="">Verification: All</option>
+                  <option value="VERIFIED">VERIFIED</option>
+                  <option value="PARTIAL">PARTIAL</option>
+                </select>
+
+                <select
+                  aria-label="Filter by CAPI status"
+                  value={capiFilter}
+                  onChange={(e) => setCapiFilter(e.target.value)}
+                  className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+                >
+                  <option value="">CAPI: All</option>
+                  <option value="SYNCED">CAPI: SYNCED</option>
+                  <option value="PENDING">CAPI: PENDING</option>
+                  <option value="FAILED">CAPI: FAILED</option>
+                </select>
+              </div>
+
+              {(data?.leads ?? []).length === 0 ? (
+                <EmptyState
+                  title="No leads match these filters"
+                  description="Clear filters or send a test ERP return webhook from Tab 3."
+                  actionLabel="Reset filters"
+                  onAction={() => {
+                    setSearch("");
+                    setOnlyErpUpdated(false);
+                    setVerificationFilter("");
+                    setCapiFilter("");
+                  }}
+                />
+              ) : (
+                <HorizontalScrollTable
+                  watchKey={data?.leads.length ?? 0}
+                  rightHint="More columns on right (Verification, CAPI Rule & Meta CAPI Status)"
+                >
+                  <table className="w-full min-w-[1220px] text-left text-[13px]">
+                    <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-xs font-semibold uppercase tracking-wide text-[#666A6E]">
+                      <tr>
+                        <th className="px-3 py-3">Lead Name &amp; ID</th>
+                        <th className="px-3 py-3">Mobile &amp; Project</th>
+                        <th className="px-3 py-3">ERP Live Status</th>
+                        <th className="px-3 py-3">Parameter Verification</th>
+                        <th className="px-3 py-3">Mapped Stage</th>
+                        <th className="px-3 py-3">CAPI Config Rule</th>
+                        <th className="px-3 py-3">Meta CAPI Status</th>
+                        <th className="px-3 py-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E0D5]">
+                      {data?.leads.map((lead) => (
+                        <tr key={lead.id} className="hover:bg-[#FAF8F3]">
+                          <td className="px-3 py-3">
+                            <Link
+                              href={`/lead-pipeline?search=${encodeURIComponent(lead.leadgenId)}`}
+                              className="font-semibold text-[#2E3133] hover:text-[#D97D16]"
+                            >
+                              {lead.name ?? "Unnamed Lead"}
+                            </Link>
+                            <div className="font-mono text-[11px] text-[#666A6E]">
+                              Meta: {lead.leadgenId}
+                            </div>
+                            {lead.erpLeadId && (
+                              <div className="font-mono text-[11px] text-[#666A6E]">
+                                ERP: {lead.erpLeadId}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-xs">
+                            <div className="font-mono font-semibold text-[#2E3133]">
+                              {lead.phone ?? lead.phone10Digit ?? "—"}
+                            </div>
+                            <div className="max-w-[200px] truncate text-[#666A6E]">
+                              {lead.mappedProjectName ?? lead.campaignName ?? "—"}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-xs">
+                            {lead.erpStatus ? (
+                              <div>
+                                <span className="inline-flex rounded-md border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-semibold text-[#B8660C]">
+                                  {lead.erpStatus}
+                                </span>
+                                {lead.erpStatusUpdatedAt && (
+                                  <div className="mt-1 text-[11px] text-[#666A6E]">
+                                    {new Date(lead.erpStatusUpdatedAt).toLocaleString("en-IN", {
+                                      day: "2-digit",
+                                      month: "short",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[#666A6E]">Awaiting ERP update</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-xs">
+                            {lead.erpVerificationStatus ? (
+                              <div>
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                    lead.erpVerificationStatus === "VERIFIED"
+                                      ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
+                                      : "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+                                  }`}
+                                >
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  {lead.erpVerificationStatus}
+                                </span>
+                                {lead.erpVerificationNotes && (
+                                  <div className="mt-1 max-w-[220px] text-[11px] text-[#666A6E]">
+                                    {lead.erpVerificationNotes}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[#666A6E]">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            <LeadStatusBadge status={lead.status} />
+                          </td>
+                          <td className="px-3 py-3 text-xs">
+                            {lead.ruleMatched ? (
+                              <span
+                                className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                  lead.ruleMatched.sendToCapi
+                                    ? "bg-[#ECFDF5] text-[#059669]"
+                                    : "bg-[#F9F8F6] text-[#666A6E]"
+                                }`}
+                              >
+                                {lead.ruleMatched.sendToCapi
+                                  ? `Send (${lead.ruleMatched.capiEventName})`
+                                  : "Excluded (OFF)"}
+                              </span>
+                            ) : (
+                              <span className="text-[#666A6E]">Manual / Default</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            <SyncStatusBadge
+                              status={lead.capiSyncStatus}
+                              inDlq={lead.capiInDlq}
+                              error={lead.capiLastError}
+                            />
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            {(lead.status === "QUALIFIED" || lead.status === "CONVERTED") &&
+                            lead.capiSyncStatus !== "SYNCED" ? (
+                              <button
+                                type="button"
+                                disabled={busyLeadId === lead.id}
+                                onClick={() => void handleRetryCapi(lead.id)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#D97D16] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                              >
+                                <Radio className="h-3 w-3" />
+                                {busyLeadId === lead.id ? "Sending..." : "Send CAPI"}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-[#666A6E]">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </HorizontalScrollTable>
+              )}
+            </SectionCard>
+          )}
+
+          {/* TAB 2: STATUS CONFIGURATION TABLE */}
+          {activeTab === "rules" && (
+            <div className="space-y-6">
+              <SectionCard
+                title="Add New ERP Status Rule"
+                subtitle="Configure which ERP status maps to Qualified / Converted and whether it should trigger Meta CAPI."
+              >
+                <form
+                  onSubmit={(e) => void handleCreateRule(e)}
+                  className="grid gap-3 md:grid-cols-6"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={newRuleStatus}
+                    onChange={(e) => setNewRuleStatus(e.target.value)}
+                    placeholder="ERP Status (e.g. Site Visit Done)"
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs text-[#2E3133] md:col-span-2"
+                  />
+                  <select
+                    aria-label="New rule CRM stage"
+                    value={newRuleStage}
+                    onChange={(e) => {
+                      const val = e.target.value as LeadStatusValue;
+                      setNewRuleStage(val);
+                      if (val === "CONVERTED") setNewRuleEvent("Purchase");
+                      else if (val === "QUALIFIED") setNewRuleEvent("QualifiedLead");
+                    }}
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+                  >
+                    <option value="RAW">RAW</option>
+                    <option value="QUALIFIED">QUALIFIED</option>
+                    <option value="CONVERTED">CONVERTED</option>
+                    <option value="DISQUALIFIED">DISQUALIFIED</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newRuleEvent}
+                    onChange={(e) => setNewRuleEvent(e.target.value)}
+                    placeholder="Meta Event (QualifiedLead)"
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs text-[#2E3133]"
+                  />
+                  <label className="flex items-center gap-2 rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#2E3133]">
+                    <input
+                      type="checkbox"
+                      checked={newRuleCapi}
+                      onChange={(e) => setNewRuleCapi(e.target.checked)}
+                      className="accent-[#D97D16]"
+                    />
+                    Send to CAPI
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={creatingRule}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Rule
+                  </button>
+                  <input
+                    type="text"
+                    value={newRuleDesc}
+                    onChange={(e) => setNewRuleDesc(e.target.value)}
+                    placeholder="Optional description..."
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs text-[#2E3133] md:col-span-6"
+                  />
+                </form>
+              </SectionCard>
+
+              <SectionCard
+                title="ERP Status → LeadFlow Stage → Meta CAPI Configuration"
+                subtitle="Unseen ERP statuses arriving via webhook are auto-added here with Send to CAPI OFF until you enable them."
+              >
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[920px] text-left text-xs">
+                    <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-[11px] font-semibold uppercase text-[#666A6E]">
+                      <tr>
+                        <th className="px-3 py-3">ERP Status String</th>
+                        <th className="px-3 py-3">LeadFlow Stage</th>
+                        <th className="px-3 py-3">Send to Meta CAPI</th>
+                        <th className="px-3 py-3">Meta CAPI Event Name</th>
+                        <th className="px-3 py-3">Notes / Description</th>
+                        <th className="px-3 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E0D5]">
+                      {(data?.rules ?? []).map((rule) => {
+                        const draft = ruleDrafts[rule.id] ?? rule;
+                        return (
+                          <tr key={rule.id} className="hover:bg-[#FAF8F3]">
+                            <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
+                              {draft.erpStatus}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <select
+                                aria-label={`Stage for ${rule.erpStatus}`}
+                                value={draft.crmStage}
+                                onChange={(e) => {
+                                  const st = e.target.value as LeadStatusValue;
+                                  updateRuleDraft(rule.id, {
+                                    crmStage: st,
+                                    capiEventName:
+                                      st === "CONVERTED" ? "Purchase" : "QualifiedLead",
+                                    sendToCapi:
+                                      st === "QUALIFIED" || st === "CONVERTED"
+                                        ? draft.sendToCapi
+                                        : false,
+                                  });
+                                }}
+                                className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 font-semibold text-[#2E3133]"
+                              >
+                                <option value="RAW">RAW</option>
+                                <option value="QUALIFIED">QUALIFIED</option>
+                                <option value="CONVERTED">CONVERTED</option>
+                                <option value="DISQUALIFIED">DISQUALIFIED</option>
+                              </select>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateRuleDraft(rule.id, { sendToCapi: !draft.sendToCapi })
+                                }
+                                className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
+                                  draft.sendToCapi
+                                    ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
+                                    : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]"
+                                }`}
+                              >
+                                {draft.sendToCapi ? "ON (Send CAPI)" : "OFF (Ignore)"}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <input
+                                type="text"
+                                value={draft.capiEventName}
+                                onChange={(e) =>
+                                  updateRuleDraft(rule.id, { capiEventName: e.target.value })
+                                }
+                                className="w-36 rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 font-mono text-[#2E3133]"
+                              />
+                            </td>
+                            <td className="px-3 py-2.5 text-[#666A6E]">
+                              <input
+                                type="text"
+                                value={draft.description ?? ""}
+                                onChange={(e) =>
+                                  updateRuleDraft(rule.id, { description: e.target.value })
+                                }
+                                className="w-full min-w-[180px] rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-[#2E3133]"
+                              />
+                            </td>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={savingRuleId === rule.id}
+                                  onClick={() => void handleSaveRule(rule.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#D97D16] px-3 py-1.5 font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                                >
+                                  <Save className="h-3.5 w-3.5" />
+                                  {savingRuleId === rule.id ? "Saving..." : "Save"}
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete rule"
+                                  onClick={() => void handleDeleteRule(rule)}
+                                  className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] p-1.5 text-[#E11D48] hover:bg-[#FFE4E6]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </SectionCard>
+            </div>
+          )}
+
+          {/* TAB 3: WEBHOOK SPEC & SIMULATOR */}
+          {activeTab === "webhook" && (
+            <div className="space-y-6">
+              <div className="grid gap-6 lg:grid-cols-2">
+                <SectionCard
+                  title="StrategicERP Inbound Webhook Endpoint"
+                  subtitle="Share this endpoint with your StrategicERP team to push lead status updates automatically."
+                >
+                  <div className="space-y-4 text-xs">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] p-3">
+                      <code className="truncate font-mono font-semibold text-[#B8660C]">
+                        {webhookUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(webhookUrl);
+                          setCopiedWebhook(true);
+                          setTimeout(() => setCopiedWebhook(false), 2000);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#D97D16] px-2.5 py-1 font-semibold text-white hover:bg-[#B8660C]"
+                      >
+                        <Copy className="h-3 w-3" />
+                        {copiedWebhook ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 font-semibold text-[#2E3133]">
+                        Required Security Key (Header or URL Query)
+                      </div>
+                      <pre className="overflow-x-auto rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] p-3 font-mono text-[11px] text-[#B8660C]">
+{`Header: x-erp-webhook-secret: <ERP_RETURN_WEBHOOK_SECRET>
+(or URL param: ?key=<ERP_RETURN_WEBHOOK_SECRET>)`}
+                      </pre>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 font-semibold text-[#2E3133]">
+                        Option A: POST JSON Payload
+                      </div>
+                      <pre className="overflow-x-auto rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] p-3 font-mono text-[11px] text-[#2E3133]">
+{`{
+  "name": "Neetu Raghavendra",
+  "project_name": "Guru Punvaanii EKA",
+  "mobile": "9008002842",
+  "analysis_parameter": "Site Visited",
+  "erp_lead_id": "TE2026/12/01713",
+  "remarks": "Site visit completed"
+}`}
+                      </pre>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 font-semibold text-[#2E3133]">
+                        Option B: GET Query URL (for StrategicERP URL trigger)
+                      </div>
+                      <pre className="overflow-x-auto rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] p-3 font-mono text-[11px] text-[#2E3133]">
+{`${webhookUrl}?key=YOUR_SECRET_KEY&name=Neetu&project_name=Guru%20Punvaanii%20EKA&mobile=9008002842&analysis_parameter=Site%20Visited`}
+                      </pre>
+                    </div>
+                  </div>
+                </SectionCard>
+
+                <SectionCard
+                  title="Test ERP Return Webhook Simulator"
+                  subtitle="Simulate an incoming StrategicERP callback to verify Lead Matching, Stage Rule, and CAPI trigger."
+                >
+                  <form onSubmit={(e) => void handleRunSimulator(e)} className="space-y-3 text-xs">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <input
+                        type="password"
+                        required
+                        value={simSecret}
+                        onChange={(e) => setSimSecret(e.target.value)}
+                        placeholder="Webhook Secret Key (ERP_RETURN_WEBHOOK_SECRET)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133] sm:col-span-2"
+                      />
+                      <input
+                        type="text"
+                        value={simMobile}
+                        onChange={(e) => setSimMobile(e.target.value)}
+                        placeholder="Mobile No (10-digit, e.g. 9008002842)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
+                      />
+                      <input
+                        type="text"
+                        value={simProject}
+                        onChange={(e) => setSimProject(e.target.value)}
+                        placeholder="Project Name (e.g. Guru Punvaanii EKA)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
+                      />
+                      <input
+                        type="text"
+                        value={simName}
+                        onChange={(e) => setSimName(e.target.value)}
+                        placeholder="Lead Name (optional verification)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={simStatus}
+                        onChange={(e) => setSimStatus(e.target.value)}
+                        placeholder="ERP Status (e.g. Interested, Booked)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
+                      />
+                      <input
+                        type="text"
+                        value={simErpId}
+                        onChange={(e) => setSimErpId(e.target.value)}
+                        placeholder="ERP Lead ID (optional)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133] sm:col-span-2"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={simRunning}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-4 py-2 font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {simRunning ? "Testing..." : "Run ERP Return Test"}
+                    </button>
+                  </form>
+
+                  {simOutput && (
+                    <pre className="mt-4 max-h-56 overflow-auto rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] p-3 font-mono text-[11px] text-[#2E3133]">
+                      {simOutput}
+                    </pre>
+                  )}
+                </SectionCard>
+              </div>
+
+              <SectionCard
+                title="Recent ERP Return Webhook Logs"
+                subtitle="Includes matched updates and unmatched payloads for audit visibility."
+              >
+                {(data?.recentErpWebhooks ?? []).length === 0 ? (
+                  <EmptyState
+                    title="No ERP return webhooks received yet"
+                    description="Share the endpoint above with StrategicERP or run the simulator to test."
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-[11px] uppercase text-[#666A6E]">
+                        <tr>
+                          <th className="px-3 py-2.5">Received At</th>
+                          <th className="px-3 py-2.5">Event</th>
+                          <th className="px-3 py-2.5">Identifier</th>
+                          <th className="px-3 py-2.5">Status</th>
+                          <th className="px-3 py-2.5">Verification / Error</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5E0D5]">
+                        {data?.recentErpWebhooks.map((log) => (
+                          <tr key={log.id} className="hover:bg-[#FAF8F3]">
+                            <td className="whitespace-nowrap px-3 py-2.5 text-[#666A6E]">
+                              {new Date(log.receivedAt).toLocaleString("en-IN")}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[#2E3133]">
+                              {log.eventType}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[#666A6E]">
+                              {log.leadgenId ?? "—"}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  log.status === "PROCESSED"
+                                    ? "bg-[#ECFDF5] text-[#059669]"
+                                    : "bg-[#FFF1F2] text-[#E11D48]"
+                                }`}
+                              >
+                                {log.status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-[#666A6E]">
+                              {log.errorMessage ?? `Processed in ${log.latencyMs ?? 0}ms`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </SectionCard>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -80,10 +80,22 @@ export async function POST(
         queued.push("CAPI");
       } else {
         try {
+          let eventNameOverride: string | undefined;
+          if (lead.erpStatus) {
+            const rule = await prisma.erpStatusRule.findFirst({
+              where: {
+                erpStatus: { equals: lead.erpStatus, mode: "insensitive" },
+                isActive: true,
+              },
+              select: { capiEventName: true },
+            });
+            eventNameOverride = rule?.capiEventName;
+          }
           const res = await deliverCapiEventForLead({
             leadId: lead.id,
             leadgenId: lead.leadgenId,
             status: lead.status,
+            eventNameOverride,
             source: "DASHBOARD",
           });
           if (res.synced) queued.push("CAPI (direct)");
