@@ -128,6 +128,7 @@ export default function CapiFeedbackDashboardPage() {
   const [simSecret, setSimSecret] = useState("");
   const [simName, setSimName] = useState("");
   const [simProject, setSimProject] = useState("");
+  const [simSourceName, setSimSourceName] = useState("");
   const [simMobile, setSimMobile] = useState("");
   const [simStatus, setSimStatus] = useState("Site Visited");
   const [simErpId, setSimErpId] = useState("");
@@ -274,6 +275,7 @@ export default function CapiFeedbackDashboardPage() {
         body: JSON.stringify({
           name: simName.trim() || undefined,
           project_name: simProject.trim() || undefined,
+          source_name: simSourceName.trim() || undefined,
           mobile: simMobile.trim() || undefined,
           analysis_parameter: simStatus.trim(),
           erp_lead_id: simErpId.trim() || undefined,
@@ -913,8 +915,15 @@ export default function CapiFeedbackDashboardPage() {
                         type="text"
                         value={simErpId}
                         onChange={(e) => setSimErpId(e.target.value)}
-                        placeholder="ERP Lead ID (optional)"
-                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133] sm:col-span-2"
+                        placeholder="ERP Lead ID (optional, exact match)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
+                      />
+                      <input
+                        type="text"
+                        value={simSourceName}
+                        onChange={(e) => setSimSourceName(e.target.value)}
+                        placeholder="Source / Campaign Name (optional)"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
                       />
                     </div>
                     <button

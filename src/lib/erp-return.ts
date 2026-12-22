@@ -9,6 +9,7 @@ import { logger } from "@/lib/logger";
 export interface IncomingErpReturnPayload {
   name?: string | null;
   projectName?: string | null;
+  sourceName?: string | null;
   mobile?: string | null;
   erpStatus: string;
   erpLeadId?: string | null;
@@ -17,6 +18,12 @@ export interface IncomingErpReturnPayload {
   value?: number | null;
   currency?: string | null;
   rawPayload?: unknown;
+}
+
+export function extractLeadIdFromRemarks(remarks?: string | null): string | null {
+  if (!remarks) return null;
+  const match = remarks.match(/LeadID\s*:\s*(\d{8,})/i);
+  return match?.[1] ?? null;
 }
 
 export const DEFAULT_ERP_STATUS_RULES: Array<{
@@ -354,20 +361,47 @@ function namesLookSimilar(a?: string | null, b?: string | null): boolean {
   return Boolean(firstA && firstA.length >= 3 && firstA === firstB);
 }
 
+function sourcesMatch(
+  incomingSource: string | null | undefined,
+  erpSourceName: string | null | undefined,
+  campaignName: string | null | undefined
+): boolean {
+  const inc = (incomingSource ?? "").trim().toLowerCase();
+  if (!inc) return false;
+  const clean = (s?: string | null) =>
+    (s ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/^meta_/, "")
+      .replace(/[^a-z0-9]+/g, "");
+  const cInc = clean(inc);
+  if (!cInc) return false;
+  const cSrc = clean(erpSourceName);
+  const cCamp = clean(campaignName);
+  return Boolean(
+    (cSrc && (cSrc.includes(cInc) || cInc.includes(cSrc))) ||
+      (cCamp && (cCamp.includes(cInc) || cInc.includes(cCamp)))
+  );
+}
+
 export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Promise<{
   lead: Lead | null;
-  verificationStatus: "VERIFIED" | "PARTIAL" | "UNMATCHED";
+  verificationStatus: "VERIFIED" | "PARTIAL" | "AMBIGUOUS" | "UNMATCHED";
   verificationNotes: string;
 }> {
   const { tenDigit } = normalizePhone(input.mobile);
+  const resolvedLeadgenId =
+    input.leadgenId?.trim() || extractLeadIdFromRemarks(input.remarks);
 
-  // 1. Direct leadgenId match
-  if (input.leadgenId?.trim()) {
+  // 1. Direct leadgenId match (explicit or extracted from [LeadCRM] | LeadID: ... comment)
+  if (resolvedLeadgenId) {
     const byLeadgen = await prisma.lead.findUnique({
-      where: { leadgenId: input.leadgenId.trim() },
+      where: { leadgenId: resolvedLeadgenId },
     });
     if (byLeadgen) {
-      const checks = ["Leadgen ID matched"];
+      const checks = [
+        input.leadgenId?.trim() ? "Leadgen ID matched" : "LeadID extracted from remarks",
+      ];
       if (tenDigit && byLeadgen.phone10Digit === tenDigit) checks.push("Mobile verified");
       if (namesLookSimilar(input.name, byLeadgen.name)) checks.push("Name verified");
       return {
@@ -396,19 +430,22 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
     }
   }
 
-  // 3. Parameter verification via 10-digit Mobile + Project Name + Name
-  if (!tenDigit) {
+  // 3. Strict requirement: without unique leadgen_id / erp_lead_id, BOTH mobile AND project_name are required
+  const hasProjectInput = Boolean(normalizeProjectToken(input.projectName));
+  if (!tenDigit || !hasProjectInput) {
     return {
       lead: null,
       verificationStatus: "UNMATCHED",
-      verificationNotes: "Missing valid 10-digit mobile number and lead ID",
+      verificationNotes: !tenDigit
+        ? "Missing valid 10-digit mobile number and lead ID"
+        : "Rejected: project_name (or erp_lead_id / leadgen_id) is required alongside mobile to prevent cross-project confusion",
     };
   }
 
   const candidates = await prisma.lead.findMany({
     where: { phone10Digit: tenDigit },
     orderBy: [{ metaCreatedTime: "desc" }, { createdAt: "desc" }],
-    take: 15,
+    take: 25,
   });
 
   if (candidates.length === 0) {
@@ -425,66 +462,71 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
   const mappings = formIds.length
     ? await prisma.metaFormMapping.findMany({
         where: { formId: { in: formIds } },
-        select: { formId: true, projectName: true },
+        select: { formId: true, projectName: true, erpSourceName: true },
       })
     : [];
-  const formProjectMap = new Map(mappings.map((m) => [m.formId, m.projectName]));
+  const formMap = new Map(mappings.map((m) => [m.formId, m]));
 
-  let bestLead: Lead | null = null;
-  let bestScore = -1;
-  let bestReasons: string[] = [];
+  // Filter strictly to candidates matching the requested project
+  const projectMatches = candidates.filter((cand) => {
+    const mapped = cand.formId ? formMap.get(cand.formId) : undefined;
+    return projectsMatch(
+      input.projectName,
+      mapped?.projectName ?? cand.erpProjectName,
+      cand.campaignName
+    );
+  });
 
-  for (const cand of candidates) {
-    const mappedProject = cand.formId ? formProjectMap.get(cand.formId) ?? null : null;
-    const projOk = projectsMatch(input.projectName, mappedProject ?? cand.erpProjectName, cand.campaignName);
-    const nameOk = namesLookSimilar(input.name, cand.name);
-
-    let score = 1; // Mobile matched
-    const reasons = [`Mobile ${tenDigit} matched`];
-    if (projOk) {
-      score += 4;
-      reasons.push(`Project verified (${mappedProject ?? input.projectName})`);
-    }
-    if (nameOk) {
-      score += 2;
-      reasons.push("Name verified");
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestLead = cand;
-      bestReasons = reasons;
-    }
-  }
-
-  if (!bestLead) {
+  if (projectMatches.length === 0) {
     return {
       lead: null,
       verificationStatus: "UNMATCHED",
-      verificationNotes: `Mobile ${tenDigit} did not match project/name criteria`,
+      verificationNotes: `Mobile ${tenDigit} found (${candidates.length} lead(s)), but none matched project "${input.projectName}"`,
     };
   }
 
-  const hasProjectInput = Boolean(normalizeProjectToken(input.projectName));
-  const matchedProject = bestReasons.some((r) => r.startsWith("Project verified"));
-  const matchedName = bestReasons.some((r) => r.startsWith("Name verified"));
-
-  // Strict check: if ERP supplied a Project Name and there are multiple leads or project mismatch
-  if (hasProjectInput && !matchedProject && candidates.length > 1) {
-    return {
-      lead: null,
-      verificationStatus: "UNMATCHED",
-      verificationNotes: `Mobile ${tenDigit} has ${candidates.length} leads across projects, none matched "${input.projectName}"`,
-    };
+  let narrowed = projectMatches;
+  const hasSourceInput = Boolean(input.sourceName?.trim());
+  if (hasSourceInput) {
+    const sourceFiltered = projectMatches.filter((cand) => {
+      const mapped = cand.formId ? formMap.get(cand.formId) : undefined;
+      return sourcesMatch(input.sourceName, mapped?.erpSourceName, cand.campaignName);
+    });
+    if (sourceFiltered.length > 0) {
+      narrowed = sourceFiltered;
+    }
   }
 
-  const isFullyVerified =
-    (!hasProjectInput || matchedProject) && (!input.name?.trim() || matchedName);
+  // If the same mobile + same project has multiple leads from different campaigns and no ID/source narrowed it to 1
+  if (narrowed.length > 1) {
+    const distinctCampaigns = new Set(
+      narrowed.map((c) => c.campaignId ?? c.formId ?? c.id)
+    );
+    if (distinctCampaigns.size > 1) {
+      return {
+        lead: null,
+        verificationStatus: "AMBIGUOUS",
+        verificationNotes: `Mobile ${tenDigit} has ${distinctCampaigns.size} different campaigns/forms for project "${input.projectName}". Pass erp_lead_id, leadgen_id, or source_name to identify the exact campaign.`,
+      };
+    }
+  }
+
+  const bestLead = narrowed[0];
+  const mapped = bestLead.formId ? formMap.get(bestLead.formId) : undefined;
+  const reasons = [
+    `Mobile ${tenDigit} matched`,
+    `Project verified (${mapped?.projectName ?? input.projectName})`,
+  ];
+  if (hasSourceInput) reasons.push(`Source verified (${input.sourceName})`);
+  const matchedName = namesLookSimilar(input.name, bestLead.name);
+  if (matchedName) reasons.push("Name verified");
+
+  const isFullyVerified = !input.name?.trim() || matchedName;
 
   return {
     lead: bestLead,
     verificationStatus: isFullyVerified ? "VERIFIED" : "PARTIAL",
-    verificationNotes: bestReasons.join(" • "),
+    verificationNotes: reasons.join(" • "),
   };
 }
 

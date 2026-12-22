@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { processIncomingErpStatus } from "@/lib/erp-return";
+import { extractLeadIdFromRemarks, processIncomingErpStatus } from "@/lib/erp-return";
 import { logger } from "@/lib/logger";
 
 function pickString(obj: Record<string, unknown>, keys: string[]): string | undefined {
@@ -18,8 +18,9 @@ function pickString(obj: Record<string, unknown>, keys: string[]): string | unde
 const normalizedErpSchema = z.object({
   name: z.string().optional(),
   projectName: z.string().optional(),
+  sourceName: z.string().optional(),
   mobile: z.string().optional(),
-  erpStatus: z.string().min(1, "ERP status is required"),
+  erpStatus: z.string().min(1, "ERP status / analysis_parameter is required"),
   erpLeadId: z.string().optional(),
   leadgenId: z.string().optional(),
   remarks: z.string().optional(),
@@ -75,6 +76,13 @@ async function handleErpWebhook(
   const candidate = {
     name: pickString(rawObj, ["name", "clientname", "client_name", "lead_name", "full_name"]),
     projectName: pickString(rawObj, ["project_name", "projectName", "projectname", "project"]),
+    sourceName: pickString(rawObj, [
+      "source_name",
+      "erp_source_name",
+      "sourcename",
+      "campaign",
+      "campaign_name",
+    ]),
     mobile: pickString(rawObj, ["mobile", "mobile_no", "mobilenumber", "phone", "phone_number"]),
     erpStatus: pickString(rawObj, [
       "analysis_parameter",
@@ -103,6 +111,23 @@ async function handleErpWebhook(
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
+  // Strict guard: block posts that omit BOTH unique Lead ID AND project_name
+  const hasUniqueId = Boolean(
+    parsed.data.leadgenId?.trim() ||
+      parsed.data.erpLeadId?.trim() ||
+      extractLeadIdFromRemarks(parsed.data.remarks)
+  );
+  if (!hasUniqueId && (!parsed.data.mobile?.trim() || !parsed.data.projectName?.trim())) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "Rejected: Send (mobile + project_name) or a unique identifier (erp_lead_id / leadgen_id). Posts without project_name or unique ID are blocked to prevent cross-project/campaign confusion.",
+      },
+      { status: 400 }
+    );
+  }
+
   const webhookLog = await prisma.webhookLog.create({
     data: {
       source: "ERP",
@@ -120,12 +145,18 @@ async function handleErpWebhook(
     rawPayload: rawObj,
   });
 
+  const httpStatus = result.matched
+    ? 200
+    : result.verificationStatus === "AMBIGUOUS"
+      ? 409
+      : 404;
+
   await prisma.webhookLog.update({
     where: { id: webhookLog.id },
     data: {
       leadgenId: result.leadgenId ?? webhookLog.leadgenId,
       status: result.matched ? "PROCESSED" : "FAILED",
-      httpStatus: result.matched ? 200 : 404,
+      httpStatus,
       latencyMs: Date.now() - startedAt,
       errorMessage: result.matched ? null : result.verificationNotes,
     },
@@ -147,7 +178,7 @@ async function handleErpWebhook(
       ok: result.matched,
       ...result,
     },
-    { status: result.matched ? 200 : 404 }
+    { status: httpStatus }
   );
 }
 
