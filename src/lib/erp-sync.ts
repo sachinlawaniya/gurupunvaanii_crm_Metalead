@@ -51,7 +51,7 @@ export function buildStrategicErpComments(lead: {
   campaignName?: string | null;
   customFields?: unknown;
 }): string {
-  const parts = [`[Via LeadCRM Dashboard]`, `LeadID: ${lead.leadgenId}`];
+  const parts = [`[LeadCRM]`, `LeadID: ${lead.leadgenId}`];
   if (lead.campaignName) {
     parts.push(`Campaign: ${lead.campaignName}`);
   }
@@ -331,7 +331,7 @@ export async function deliverErpSyncForLead(params: {
           source,
           payload: {
             erpLeadId,
-            via: "LeadCRM Dashboard",
+            via: "LeadCRM",
             provider: isStrategicErp ? "StrategicERP" : "CustomERP",
             projectName: formMapping.projectName,
             erpSourceName: formMapping.erpSourceName,
