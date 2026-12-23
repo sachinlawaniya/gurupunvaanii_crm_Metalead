@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { extractLeadIdFromRemarks, processIncomingErpStatus } from "@/lib/erp-return";
+import { processIncomingErpStatus } from "@/lib/erp-return";
 import { logger } from "@/lib/logger";
 
 function pickString(obj: Record<string, unknown>, keys: string[]): string | undefined {
@@ -15,18 +15,21 @@ function pickString(obj: Record<string, unknown>, keys: string[]): string | unde
   return undefined;
 }
 
-const normalizedErpSchema = z.object({
-  name: z.string().optional(),
-  projectName: z.string().optional(),
-  sourceName: z.string().optional(),
-  mobile: z.string().optional(),
-  erpStatus: z.string().min(1, "ERP status / analysis_parameter is required"),
-  erpLeadId: z.string().optional(),
-  leadgenId: z.string().optional(),
-  remarks: z.string().optional(),
-  value: z.number().nonnegative().optional(),
-  currency: z.string().length(3).optional(),
-});
+const normalizedErpSchema = z
+  .object({
+    name: z.string().optional(),
+    projectName: z.string().min(1, "project_name is required"),
+    sourceName: z.string().optional(),
+    mobile: z.string().min(1, "mobile is required"),
+    erpStatus: z.string().optional(),
+    analysisParameter: z.string().optional(),
+    value: z.number().nonnegative().optional(),
+    currency: z.string().length(3).optional(),
+  })
+  .refine(
+    (d) => Boolean(d.erpStatus?.trim() || d.analysisParameter?.trim()),
+    "At least one of status or analysis_parameter is required"
+  );
 
 function safeSecretMatch(provided: string | null | undefined, expected: string): boolean {
   if (!provided) return false;
@@ -34,6 +37,15 @@ function safeSecretMatch(provided: string | null | undefined, expected: string):
   const b = Buffer.from(expected.trim(), "utf8");
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+function sanitizePayloadForLog(rawObj: Record<string, unknown>): Record<string, unknown> {
+  const redactedKeys = new Set(["key", "secret", "token", "api_key", "apikey"]);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawObj)) {
+    out[k] = redactedKeys.has(k.toLowerCase()) ? "***" : v;
+  }
+  return out;
 }
 
 async function handleErpWebhook(
@@ -84,19 +96,12 @@ async function handleErpWebhook(
       "campaign_name",
     ]),
     mobile: pickString(rawObj, ["mobile", "mobile_no", "mobilenumber", "phone", "phone_number"]),
-    erpStatus: pickString(rawObj, [
+    erpStatus: pickString(rawObj, ["status", "erp_status", "erpStatus", "lead_status", "stage"]),
+    analysisParameter: pickString(rawObj, [
       "analysis_parameter",
       "analysisParameter",
       "parameter",
-      "status",
-      "erp_status",
-      "erpStatus",
-      "stage",
-      "lead_status",
     ]),
-    erpLeadId: pickString(rawObj, ["erp_lead_id", "erpLeadId", "lead_id", "ref_no", "id"]),
-    leadgenId: pickString(rawObj, ["leadgen_id", "leadgenId", "meta_lead_id"]),
-    remarks: pickString(rawObj, ["remarks", "notes", "comments", "customercomments"]),
     value:
       typeof rawObj.value === "number"
         ? rawObj.value
@@ -106,37 +111,50 @@ async function handleErpWebhook(
     currency: pickString(rawObj, ["currency"]),
   };
 
+  const safeRawPayload = sanitizePayloadForLog(rawObj);
   const parsed = normalizedErpSchema.safeParse(candidate);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
-  }
+    const errText =
+      "Rejected: mobile, project_name, and at least one of status or analysis_parameter are required.";
+    await prisma.webhookLog
+      .create({
+        data: {
+          source: "ERP",
+          eventType: "erp_validation_failed",
+          leadgenId: candidate.mobile ?? candidate.projectName ?? null,
+          signatureValid: true,
+          status: "REJECTED",
+          httpStatus: 400,
+          latencyMs: Date.now() - startedAt,
+          errorMessage: errText,
+          rawPayload: safeRawPayload as object,
+        },
+      })
+      .catch(() => {});
 
-  // Strict guard: block posts that omit BOTH unique Lead ID AND project_name
-  const hasUniqueId = Boolean(
-    parsed.data.leadgenId?.trim() ||
-      parsed.data.erpLeadId?.trim() ||
-      extractLeadIdFromRemarks(parsed.data.remarks)
-  );
-  if (!hasUniqueId && (!parsed.data.mobile?.trim() || !parsed.data.projectName?.trim())) {
     return NextResponse.json(
       {
         ok: false,
-        error:
-          "Rejected: Send (mobile + project_name) or a unique identifier (erp_lead_id / leadgen_id). Posts without project_name or unique ID are blocked to prevent cross-project/campaign confusion.",
+        error: errText,
+        details: parsed.error.flatten(),
       },
       { status: 400 }
     );
   }
 
+  const eventLabel = (parsed.data.erpStatus ?? parsed.data.analysisParameter ?? "update")
+    .toLowerCase()
+    .slice(0, 40);
+
   const webhookLog = await prisma.webhookLog.create({
     data: {
       source: "ERP",
-      eventType: `erp_status_${parsed.data.erpStatus.toLowerCase().slice(0, 40)}`,
-      leadgenId: parsed.data.leadgenId ?? parsed.data.erpLeadId ?? parsed.data.mobile ?? null,
+      eventType: `erp_status_${eventLabel}`,
+      leadgenId: parsed.data.mobile,
       signatureValid: true,
       status: "QUEUED",
       httpStatus: 200,
-      rawPayload: rawObj as object,
+      rawPayload: safeRawPayload as object,
     },
   });
 
@@ -167,7 +185,9 @@ async function handleErpWebhook(
       matched: result.matched,
       leadgenId: result.leadgenId,
       erpStatus: parsed.data.erpStatus,
+      analysisParameter: parsed.data.analysisParameter,
       verificationStatus: result.verificationStatus,
+      capiPaused: result.capiPaused,
       capiTriggered: result.capiTriggered,
     },
     "Processed StrategicERP return webhook"
@@ -184,7 +204,7 @@ async function handleErpWebhook(
 
 /**
  * StrategicERP Return Webhook (POST JSON/form or GET query params)
- * Receives Name, Project Name, Mobile No, and ERP Status -> verifies parameters -> updates stage -> sends CAPI per configurable rules.
+ * Receives Name, Project Name, Source Name, Mobile No, and ERP Status -> verifies parameters -> updates stage -> sends CAPI per configurable rules.
  */
 export async function POST(request: NextRequest) {
   const contentType = request.headers.get("content-type") ?? "";

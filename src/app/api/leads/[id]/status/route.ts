@@ -5,11 +5,13 @@ import { prisma } from "@/lib/db";
 import { enqueueCapiSync } from "@/lib/queues";
 import { pingRedisOnce } from "@/lib/redis";
 import { deliverCapiEventForLead } from "@/lib/capi-sync";
+import { isCapiAutoPushPaused } from "@/lib/erp-return";
 
 const updateStatusSchema = z.object({
   status: z.enum(["RAW", "QUALIFIED", "DISQUALIFIED", "CONVERTED"]),
   conversionValue: z.number().nonnegative().optional(),
   currency: z.string().length(3).optional(),
+  sendToCapi: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -29,7 +31,10 @@ export async function PATCH(
   }
 
   const nextStatus = parsed.data.status as LeadStatus;
-  const shouldTriggerCapi = nextStatus === "QUALIFIED" || nextStatus === "CONVERTED";
+  const capiAutoPaused = await isCapiAutoPushPaused();
+  const isCapiEligible = nextStatus === "QUALIFIED" || nextStatus === "CONVERTED";
+  const shouldTriggerCapi =
+    isCapiEligible && (parsed.data.sendToCapi === true || !capiAutoPaused);
 
   const result = await prisma.$transaction(async (tx) => {
     const updatedLead = await tx.lead.update({
@@ -38,7 +43,13 @@ export async function PATCH(
         status: nextStatus,
         conversionValue: parsed.data.conversionValue ?? lead.conversionValue,
         currency: parsed.data.currency ?? lead.currency,
-        capiSyncStatus: shouldTriggerCapi ? "PENDING" : lead.capiSyncStatus,
+        capiSyncStatus: isCapiEligible
+          ? lead.capiSyncStatus === "SYNCED"
+            ? "SYNCED"
+            : "PENDING"
+          : lead.capiSyncStatus === "PENDING"
+            ? "SKIPPED"
+            : lead.capiSyncStatus,
       },
     });
 
@@ -117,6 +128,7 @@ export async function PATCH(
 
   return NextResponse.json({
     lead: result.updatedLead,
+    capiPaused: capiAutoPaused && parsed.data.sendToCapi !== true,
     capiQueued,
     capiDelivered,
     capiError,

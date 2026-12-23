@@ -29,7 +29,29 @@ import {
 } from "@/components/leadflow/ui";
 import { HorizontalScrollTable } from "@/components/leadflow/HorizontalScrollTable";
 
-type TabId = "leads" | "rules" | "webhook";
+type TabId = "leads" | "rules" | "webhook" | "incoming";
+
+function pickLogStr(obj: unknown, keys: string[]): string | null {
+  if (!obj || typeof obj !== "object") return null;
+  const rec = obj as Record<string, unknown>;
+  for (const k of keys) {
+    const val = rec[k];
+    if (typeof val === "string" && val.trim().length > 0) return val.trim();
+    if (typeof val === "number") return String(val);
+  }
+  return null;
+}
+
+function extractErpLogFields(rawPayload: unknown) {
+  return {
+    name: pickLogStr(rawPayload, ["name", "clientname", "client_name", "lead_name", "full_name"]),
+    mobile: pickLogStr(rawPayload, ["mobile", "mobile_no", "mobilenumber", "phone", "phone_number"]),
+    projectName: pickLogStr(rawPayload, ["project_name", "projectName", "projectname", "project"]),
+    sourceName: pickLogStr(rawPayload, ["source_name", "erp_source_name", "sourcename", "campaign", "campaign_name"]),
+    status: pickLogStr(rawPayload, ["status", "erp_status", "erpStatus", "lead_status", "stage"]),
+    analysisParameter: pickLogStr(rawPayload, ["analysis_parameter", "analysisParameter", "parameter"]),
+  };
+}
 
 interface ErpStatusRule {
   id: string;
@@ -53,6 +75,8 @@ interface CapiLeadRow {
   status: LeadStatusValue;
   erpLeadId: string | null;
   erpStatus: string | null;
+  erpLeadStage: string | null;
+  erpAnalysisParam: string | null;
   erpProjectName: string | null;
   erpStatusUpdatedAt: string | null;
   erpVerificationStatus: string | null;
@@ -94,6 +118,7 @@ interface DashboardResponse {
     capiFailedCount: number;
     activeCapiRulesCount: number;
     unmatchedWebhookCount: number;
+    capiAutoPushPaused: boolean;
   };
   leads: CapiLeadRow[];
   rules: ErpStatusRule[];
@@ -113,6 +138,11 @@ export default function CapiFeedbackDashboardPage() {
   const [capiFilter, setCapiFilter] = useState("");
   const [busyLeadId, setBusyLeadId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [ruleFilter, setRuleFilter] = useState<"ALL" | "PARAMETER" | "STATUS" | "CAPI_ON" | "CAPI_OFF">("ALL");
+  const [incomingFilter, setIncomingFilter] = useState<"ALL" | "PROCESSED" | "FAILED" | "REJECTED">("ALL");
+  const [incomingSearch, setIncomingSearch] = useState("");
+  const [expandedPayloadId, setExpandedPayloadId] = useState<string | null>(null);
 
   // Rule drafts
   const [ruleDrafts, setRuleDrafts] = useState<Record<string, ErpStatusRule>>({});
@@ -130,9 +160,10 @@ export default function CapiFeedbackDashboardPage() {
   const [simProject, setSimProject] = useState("");
   const [simSourceName, setSimSourceName] = useState("");
   const [simMobile, setSimMobile] = useState("");
+  const [simLeadStage, setSimLeadStage] = useState("Site Visit Scheduled");
   const [simStatus, setSimStatus] = useState("Site Visited");
-  const [simErpId, setSimErpId] = useState("");
   const [simRunning, setSimRunning] = useState(false);
+  const [togglingPause, setTogglingPause] = useState(false);
   const [simOutput, setSimOutput] = useState<string | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
@@ -151,9 +182,10 @@ export default function CapiFeedbackDashboardPage() {
       if (capiFilter) params.set("capiStatus", capiFilter);
 
       const res = await fetch(`/api/capi-dashboard?${params.toString()}`);
-      if (!res.ok) throw new Error(`Failed to load CAPI dashboard (${res.status})`);
+      if (!res.ok) throw new Error(`Failed to load CAPI dashboard (${res.status}). If running locally after updates, restart npm run dev.`);
       const json = (await res.json()) as DashboardResponse;
       setData(json);
+      setLoadError(null);
 
       const draftMap: Record<string, ErpStatusRule> = {};
       for (const r of json.rules) {
@@ -162,7 +194,9 @@ export default function CapiFeedbackDashboardPage() {
       setRuleDrafts(draftMap);
       window.dispatchEvent(new CustomEvent("leadflow:updated"));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Failed to load data", "err");
+      const msg = err instanceof Error ? err.message : "Failed to load data";
+      setLoadError(msg);
+      showToast(msg, "err");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -194,6 +228,51 @@ export default function CapiFeedbackDashboardPage() {
       showToast(err instanceof Error ? err.message : "CAPI sync failed", "err");
     } finally {
       setBusyLeadId(null);
+    }
+  };
+
+  const handleManualStageChange = async (leadId: string, nextStage: LeadStatusValue) => {
+    if (busyLeadId) return;
+    setBusyLeadId(leadId);
+    try {
+      const res = await fetch(`/api/leads/${leadId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStage, sendToCapi: false }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to update stage");
+      showToast(
+        `Stage manually set to ${nextStage} (CAPI not sent yet — click Send CAPI when ready).`
+      );
+      await loadDashboard();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to update stage", "err");
+    } finally {
+      setBusyLeadId(null);
+    }
+  };
+
+  const handleToggleCapiPause = async (nextPaused: boolean) => {
+    if (togglingPause) return;
+    setTogglingPause(true);
+    try {
+      const res = await fetch("/api/capi-dashboard", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ capiAutoPushPaused: nextPaused }),
+      });
+      if (!res.ok) throw new Error("Failed to toggle CAPI auto-push");
+      showToast(
+        nextPaused
+          ? "Meta CAPI Auto-Push PAUSED. Leads will wait for manual review & approval."
+          : "Meta CAPI Auto-Push RESUMED for qualified leads."
+      );
+      await loadDashboard();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Toggle failed", "err");
+    } finally {
+      setTogglingPause(false);
     }
   };
 
@@ -262,7 +341,7 @@ export default function CapiFeedbackDashboardPage() {
 
   const handleRunSimulator = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (simRunning || !simStatus.trim()) return;
+    if (simRunning || (!simStatus.trim() && !simLeadStage.trim())) return;
     setSimRunning(true);
     setSimOutput(null);
     try {
@@ -277,8 +356,8 @@ export default function CapiFeedbackDashboardPage() {
           project_name: simProject.trim() || undefined,
           source_name: simSourceName.trim() || undefined,
           mobile: simMobile.trim() || undefined,
-          analysis_parameter: simStatus.trim(),
-          erp_lead_id: simErpId.trim() || undefined,
+          status: simLeadStage.trim() || undefined,
+          analysis_parameter: simStatus.trim() || undefined,
         }),
       });
       const json = await res.json();
@@ -314,6 +393,12 @@ export default function CapiFeedbackDashboardPage() {
         }
       />
 
+      {loadError && (
+        <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-xs font-medium text-[#E11D48]">
+          {loadError}
+        </div>
+      )}
+
       {notice && (
         <div
           className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
@@ -325,6 +410,44 @@ export default function CapiFeedbackDashboardPage() {
           {notice.text}
         </div>
       )}
+
+      {/* Manual Review / Auto-CAPI Pause Banner */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+          summary?.capiAutoPushPaused ?? true
+            ? "border-[#F0CFA3] bg-[#FFF5E8] text-[#7A4409]"
+            : "border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]"
+        }`}
+      >
+        <div>
+          <div className="font-bold">
+            {(summary?.capiAutoPushPaused ?? true)
+              ? "Meta CAPI Auto-Push: PAUSED (Manual Review Mode)"
+              : "Meta CAPI Auto-Push: ACTIVE"}
+          </div>
+          <p className="mt-0.5 text-[11px] opacity-90">
+            {(summary?.capiAutoPushPaused ?? true)
+              ? "Incoming ERP Status & Analysis Parameters update LeadFlow stages first without firing Meta CAPI automatically. Review and adjust Qualify / Disqualify below, then click Send CAPI per lead when ready."
+              : "Qualified / Converted leads automatically dispatch Conversions API events to Meta."}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={togglingPause}
+          onClick={() => void handleToggleCapiPause(!(summary?.capiAutoPushPaused ?? true))}
+          className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+            summary?.capiAutoPushPaused ?? true
+              ? "border border-[#D97D16] bg-white text-[#B8660C] hover:bg-[#FDE6C4]"
+              : "bg-[#D97D16] text-white hover:bg-[#B8660C]"
+          }`}
+        >
+          {togglingPause
+            ? "Updating..."
+            : (summary?.capiAutoPushPaused ?? true)
+              ? "Resume Auto-CAPI"
+              : "Pause Auto-CAPI"}
+        </button>
+      </div>
 
       {/* Summary KPI Row */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -391,6 +514,11 @@ export default function CapiFeedbackDashboardPage() {
             icon: Settings2,
           },
           { id: "webhook" as const, label: "3. ERP Webhook & Test Simulator", icon: Webhook },
+          {
+            id: "incoming" as const,
+            label: `4. Incoming ERP Data (${data?.recentErpWebhooks.length ?? 0})`,
+            icon: Database,
+          },
         ].map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -526,13 +654,35 @@ export default function CapiFeedbackDashboardPage() {
                             </div>
                           </td>
                           <td className="px-3 py-3 text-xs">
-                            {lead.erpStatus ? (
-                              <div>
-                                <span className="inline-flex rounded-md border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-semibold text-[#B8660C]">
-                                  {lead.erpStatus}
-                                </span>
+                            {lead.erpLeadStage || lead.erpAnalysisParam || lead.erpStatus ? (
+                              <div className="space-y-1">
+                                {lead.erpLeadStage && (
+                                  <div>
+                                    <span className="text-[10px] font-semibold uppercase text-[#666A6E]">
+                                      Status:{" "}
+                                    </span>
+                                    <span className="inline-flex rounded-md border border-[#E5E0D5] bg-[#FAF8F3] px-2 py-0.5 font-semibold text-[#2E3133]">
+                                      {lead.erpLeadStage}
+                                    </span>
+                                  </div>
+                                )}
+                                {lead.erpAnalysisParam && (
+                                  <div>
+                                    <span className="text-[10px] font-semibold uppercase text-[#666A6E]">
+                                      Param:{" "}
+                                    </span>
+                                    <span className="inline-flex rounded-md border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-semibold text-[#B8660C]">
+                                      {lead.erpAnalysisParam}
+                                    </span>
+                                  </div>
+                                )}
+                                {!lead.erpLeadStage && !lead.erpAnalysisParam && lead.erpStatus && (
+                                  <span className="inline-flex rounded-md border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-semibold text-[#B8660C]">
+                                    {lead.erpStatus}
+                                  </span>
+                                )}
                                 {lead.erpStatusUpdatedAt && (
-                                  <div className="mt-1 text-[11px] text-[#666A6E]">
+                                  <div className="text-[11px] text-[#666A6E]">
                                     {new Date(lead.erpStatusUpdatedAt).toLocaleString("en-IN", {
                                       day: "2-digit",
                                       month: "short",
@@ -570,7 +720,26 @@ export default function CapiFeedbackDashboardPage() {
                             )}
                           </td>
                           <td className="px-3 py-3">
-                            <LeadStatusBadge status={lead.status} />
+                            <div className="flex flex-col gap-1">
+                              <LeadStatusBadge status={lead.status} />
+                              <select
+                                aria-label={`Manual review stage for ${lead.name ?? lead.leadgenId}`}
+                                disabled={busyLeadId === lead.id}
+                                value={lead.status}
+                                onChange={(e) =>
+                                  void handleManualStageChange(
+                                    lead.id,
+                                    e.target.value as LeadStatusValue
+                                  )
+                                }
+                                className="rounded border border-[#E5E0D5] bg-white px-2 py-1 text-[11px] font-semibold text-[#2E3133]"
+                              >
+                                <option value="RAW">RAW</option>
+                                <option value="QUALIFIED">QUALIFIED</option>
+                                <option value="CONVERTED">CONVERTED</option>
+                                <option value="DISQUALIFIED">DISQUALIFIED</option>
+                              </select>
+                            </div>
                           </td>
                           <td className="px-3 py-3 text-xs">
                             {lead.ruleMatched ? (
@@ -691,28 +860,110 @@ export default function CapiFeedbackDashboardPage() {
               </SectionCard>
 
               <SectionCard
-                title="ERP Status → LeadFlow Stage → Meta CAPI Configuration"
-                subtitle="Unseen ERP statuses arriving via webhook are auto-added here with Send to CAPI OFF until you enable them."
+                title="ERP Status & Analysis Parameter Configuration Table"
+                subtitle="Cross-matched Master Table (Analysis Parameter & Direct ERP Statuses). Filter below or customize stage / Push to Meta rules."
               >
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[920px] text-left text-xs">
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                  {[
+                    { id: "ALL" as const, label: `All (${(data?.rules ?? []).length})` },
+                    {
+                      id: "PARAMETER" as const,
+                      label: `Analysis Parameters (${
+                        (data?.rules ?? []).filter((r) =>
+                          (r.description ?? "").includes("Analysis Parameter")
+                        ).length
+                      })`,
+                    },
+                    {
+                      id: "STATUS" as const,
+                      label: `Direct ERP Statuses (${
+                        (data?.rules ?? []).filter(
+                          (r) => !(r.description ?? "").includes("Analysis Parameter")
+                        ).length
+                      })`,
+                    },
+                    {
+                      id: "CAPI_ON" as const,
+                      label: `Qualified / Push to Meta = TRUE (${
+                        (data?.rules ?? []).filter((r) => r.sendToCapi).length
+                      })`,
+                    },
+                    {
+                      id: "CAPI_OFF" as const,
+                      label: `Excluded / FALSE (${
+                        (data?.rules ?? []).filter((r) => !r.sendToCapi).length
+                      })`,
+                    },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setRuleFilter(tab.id)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        ruleFilter === tab.id
+                          ? "border border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+                          : "border border-[#E5E0D5] bg-white text-[#666A6E] hover:text-[#2E3133]"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <HorizontalScrollTable watchKey={(data?.rules ?? []).length}>
+                  <table className="w-full min-w-[1060px] text-left text-xs">
                     <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-[11px] font-semibold uppercase text-[#666A6E]">
                       <tr>
-                        <th className="px-3 py-3">ERP Status String</th>
+                        <th className="px-3 py-3">Master Type</th>
+                        <th className="px-3 py-3">Name (ERP String)</th>
+                        <th className="px-3 py-3">ERP Flag</th>
                         <th className="px-3 py-3">LeadFlow Stage</th>
-                        <th className="px-3 py-3">Send to Meta CAPI</th>
-                        <th className="px-3 py-3">Meta CAPI Event Name</th>
+                        <th className="px-3 py-3">Pushed to Meta (CAPI)</th>
+                        <th className="px-3 py-3">Meta Event</th>
                         <th className="px-3 py-3">Notes / Description</th>
                         <th className="px-3 py-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E5E0D5]">
-                      {(data?.rules ?? []).map((rule) => {
+                      {(data?.rules ?? [])
+                        .filter((rule) => {
+                          const isParam = (rule.description ?? "").includes("Analysis Parameter");
+                          if (ruleFilter === "PARAMETER") return isParam;
+                          if (ruleFilter === "STATUS") return !isParam;
+                          if (ruleFilter === "CAPI_ON") return rule.sendToCapi;
+                          if (ruleFilter === "CAPI_OFF") return !rule.sendToCapi;
+                          return true;
+                        })
+                        .map((rule) => {
                         const draft = ruleDrafts[rule.id] ?? rule;
+                        const isParam = (draft.description ?? "").includes("Analysis Parameter");
+                        const isErpInactive = (draft.description ?? "").includes("Inactive in ERP");
                         return (
                           <tr key={rule.id} className="hover:bg-[#FAF8F3]">
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  isParam
+                                    ? "border border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+                                    : "border border-[#E5E0D5] bg-[#F9F8F6] text-[#2E3133]"
+                                }`}
+                              >
+                                {isParam ? "Analysis Parameter" : "Direct Status"}
+                              </span>
+                            </td>
                             <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
                               {draft.erpStatus}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              {isErpInactive ? (
+                                <span className="inline-flex rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-2 py-0.5 text-[10px] font-semibold text-[#E11D48]">
+                                  In Active: true
+                                </span>
+                              ) : (
+                                <span className="inline-flex rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#059669]">
+                                  Active
+                                </span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5">
                               <select
@@ -799,7 +1050,7 @@ export default function CapiFeedbackDashboardPage() {
                       })}
                     </tbody>
                   </table>
-                </div>
+                </HorizontalScrollTable>
               </SectionCard>
             </div>
           )}
@@ -850,9 +1101,9 @@ export default function CapiFeedbackDashboardPage() {
   "name": "Neetu Raghavendra",
   "project_name": "Guru Punvaanii EKA",
   "mobile": "9008002842",
+  "status": "Site Visit Scheduled",
   "analysis_parameter": "Site Visited",
-  "erp_lead_id": "TE2026/12/01713",
-  "remarks": "Site visit completed"
+  "source_name": "Meta_EKA_Static_Dec_14"
 }`}
                       </pre>
                     </div>
@@ -862,7 +1113,7 @@ export default function CapiFeedbackDashboardPage() {
                         Option B: GET Query URL (for StrategicERP URL trigger)
                       </div>
                       <pre className="overflow-x-auto rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] p-3 font-mono text-[11px] text-[#2E3133]">
-{`${webhookUrl}?key=YOUR_SECRET_KEY&name=Neetu&project_name=Guru%20Punvaanii%20EKA&mobile=9008002842&analysis_parameter=Site%20Visited`}
+{`${webhookUrl}?key=YOUR_SECRET_KEY&name=Neetu&project_name=Guru%20Punvaanii%20EKA&mobile=9008002842&status=Site%20Visit%20Scheduled&analysis_parameter=Site%20Visited&source_name=Meta_EKA_Static_Dec_14`}
                       </pre>
                     </div>
                   </div>
@@ -905,17 +1156,16 @@ export default function CapiFeedbackDashboardPage() {
                       />
                       <input
                         type="text"
-                        required
-                        value={simStatus}
-                        onChange={(e) => setSimStatus(e.target.value)}
-                        placeholder="ERP Status (e.g. Interested, Booked)"
+                        value={simLeadStage}
+                        onChange={(e) => setSimLeadStage(e.target.value)}
+                        placeholder="ERP Status (e.g. Interested, Draft, Site Visit Scheduled)"
                         className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
                       />
                       <input
                         type="text"
-                        value={simErpId}
-                        onChange={(e) => setSimErpId(e.target.value)}
-                        placeholder="ERP Lead ID (optional, exact match)"
+                        value={simStatus}
+                        onChange={(e) => setSimStatus(e.target.value)}
+                        placeholder="Analysis Parameter (e.g. Site Visited, 1st RNR)"
                         className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
                       />
                       <input
@@ -923,7 +1173,7 @@ export default function CapiFeedbackDashboardPage() {
                         value={simSourceName}
                         onChange={(e) => setSimSourceName(e.target.value)}
                         placeholder="Source / Campaign Name (optional)"
-                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133]"
+                        className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133] sm:col-span-2"
                       />
                     </div>
                     <button
@@ -963,35 +1213,58 @@ export default function CapiFeedbackDashboardPage() {
                           <th className="px-3 py-2.5">Identifier</th>
                           <th className="px-3 py-2.5">Status</th>
                           <th className="px-3 py-2.5">Verification / Error</th>
+                          <th className="px-3 py-2.5 text-right">Payload</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E5E0D5]">
                         {data?.recentErpWebhooks.map((log) => (
-                          <tr key={log.id} className="hover:bg-[#FAF8F3]">
-                            <td className="whitespace-nowrap px-3 py-2.5 text-[#666A6E]">
-                              {new Date(log.receivedAt).toLocaleString("en-IN")}
-                            </td>
-                            <td className="px-3 py-2.5 font-mono text-[#2E3133]">
-                              {log.eventType}
-                            </td>
-                            <td className="px-3 py-2.5 font-mono text-[#666A6E]">
-                              {log.leadgenId ?? "—"}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                  log.status === "PROCESSED"
-                                    ? "bg-[#ECFDF5] text-[#059669]"
-                                    : "bg-[#FFF1F2] text-[#E11D48]"
-                                }`}
-                              >
-                                {log.status}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2.5 text-[#666A6E]">
-                              {log.errorMessage ?? `Processed in ${log.latencyMs ?? 0}ms`}
-                            </td>
-                          </tr>
+                          <React.Fragment key={log.id}>
+                            <tr className="hover:bg-[#FAF8F3]">
+                              <td className="whitespace-nowrap px-3 py-2.5 text-[#666A6E]">
+                                {new Date(log.receivedAt).toLocaleString("en-IN")}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-[#2E3133]">
+                                {log.eventType}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-[#666A6E]">
+                                {log.leadgenId ?? "—"}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                    log.status === "PROCESSED"
+                                      ? "bg-[#ECFDF5] text-[#059669]"
+                                      : "bg-[#FFF1F2] text-[#E11D48]"
+                                  }`}
+                                >
+                                  {log.status} ({log.httpStatus})
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 text-[#666A6E]">
+                                {log.errorMessage ?? `Processed in ${log.latencyMs ?? 0}ms`}
+                              </td>
+                              <td className="px-3 py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedPayloadId((prev) => (prev === log.id ? null : log.id))
+                                  }
+                                  className="rounded border border-[#E5E0D5] bg-white px-2 py-1 text-[11px] font-semibold text-[#2E3133] hover:bg-[#FAF8F3]"
+                                >
+                                  {expandedPayloadId === log.id ? "Hide JSON" : "View JSON"}
+                                </button>
+                              </td>
+                            </tr>
+                            {expandedPayloadId === log.id && (
+                              <tr className="bg-[#FAF8F3]">
+                                <td colSpan={6} className="px-3 py-2.5">
+                                  <pre className="max-h-56 overflow-auto rounded-lg border border-[#E5E0D5] bg-white p-3 font-mono text-[11px] text-[#2E3133]">
+                                    {JSON.stringify(log.rawPayload, null, 2)}
+                                  </pre>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
                         ))}
                       </tbody>
                     </table>
@@ -999,6 +1272,153 @@ export default function CapiFeedbackDashboardPage() {
                 )}
               </SectionCard>
             </div>
+          )}
+
+          {/* TAB 4: LIVE INCOMING ERP DATA PAYLOADS */}
+          {activeTab === "incoming" && (
+            <SectionCard
+              title="Live Incoming ERP Webhook Data Inspector"
+              subtitle="Exact data received from StrategicERP (including matched, unmatched, and validation-rejected payloads)."
+              right={
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#666A6E]" />
+                    <input
+                      type="text"
+                      value={incomingSearch}
+                      onChange={(e) => setIncomingSearch(e.target.value)}
+                      placeholder="Search mobile, project, status, JSON..."
+                      className="w-56 rounded-lg border border-[#E5E0D5] bg-white py-1.5 pl-8 pr-3 text-xs text-[#2E3133]"
+                    />
+                  </div>
+                  {(["ALL", "PROCESSED", "FAILED", "REJECTED"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setIncomingFilter(st)}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                        incomingFilter === st
+                          ? "border border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+                          : "border border-[#E5E0D5] bg-white text-[#666A6E] hover:text-[#2E3133]"
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              }
+            >
+              {(data?.recentErpWebhooks ?? []).length === 0 ? (
+                <EmptyState
+                  title="No ERP data received yet"
+                  description="As soon as StrategicERP calls /api/webhooks/erp (or you run a test in Tab 3), the exact incoming fields and raw JSON will appear here."
+                />
+              ) : (
+                <HorizontalScrollTable watchKey={(data?.recentErpWebhooks ?? []).length}>
+                  <table className="w-full min-w-[1120px] text-left text-xs">
+                    <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-[11px] font-semibold uppercase text-[#666A6E]">
+                      <tr>
+                        <th className="px-3 py-3">Received At</th>
+                        <th className="px-3 py-3">Mobile &amp; Name</th>
+                        <th className="px-3 py-3">Project &amp; Source</th>
+                        <th className="px-3 py-3">ERP Status &amp; Analysis Param</th>
+                        <th className="px-3 py-3">HTTP &amp; Result</th>
+                        <th className="px-3 py-3">Actual Raw Payload from ERP</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E0D5]">
+                      {(data?.recentErpWebhooks ?? [])
+                        .filter((log) => {
+                          if (incomingFilter !== "ALL" && log.status !== incomingFilter) return false;
+                          if (!incomingSearch.trim()) return true;
+                          const q = incomingSearch.trim().toLowerCase();
+                          return JSON.stringify({
+                            id: log.leadgenId,
+                            status: log.status,
+                            error: log.errorMessage,
+                            raw: log.rawPayload,
+                          })
+                            .toLowerCase()
+                            .includes(q);
+                        })
+                        .map((log) => {
+                          const f = extractErpLogFields(log.rawPayload);
+                          return (
+                            <tr key={log.id} className="align-top hover:bg-[#FAF8F3]">
+                              <td className="whitespace-nowrap px-3 py-3 text-[#666A6E]">
+                                <div>{new Date(log.receivedAt).toLocaleDateString("en-IN")}</div>
+                                <div className="text-[11px]">
+                                  {new Date(log.receivedAt).toLocaleTimeString("en-IN")}
+                                </div>
+                              </td>
+                              <td className="px-3 py-3">
+                                <div className="font-mono font-semibold text-[#2E3133]">
+                                  {f.mobile ?? log.leadgenId ?? "—"}
+                                </div>
+                                <div className="text-[#666A6E]">{f.name ?? "—"}</div>
+                              </td>
+                              <td className="px-3 py-3">
+                                <div className="font-semibold text-[#2E3133]">
+                                  {f.projectName ?? "—"}
+                                </div>
+                                <div className="text-[11px] text-[#666A6E]">
+                                  {f.sourceName ?? "No source_name"}
+                                </div>
+                              </td>
+                              <td className="px-3 py-3">
+                                <div className="space-y-1">
+                                  {f.status && (
+                                    <div>
+                                      <span className="text-[10px] font-semibold uppercase text-[#666A6E]">
+                                        Status:{" "}
+                                      </span>
+                                      <span className="inline-flex rounded border border-[#E5E0D5] bg-[#FAF8F3] px-2 py-0.5 font-semibold text-[#2E3133]">
+                                        {f.status}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {f.analysisParameter && (
+                                    <div>
+                                      <span className="text-[10px] font-semibold uppercase text-[#666A6E]">
+                                        Param:{" "}
+                                      </span>
+                                      <span className="inline-flex rounded border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-semibold text-[#B8660C]">
+                                        {f.analysisParameter}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {!f.status && !f.analysisParameter && (
+                                    <span className="text-[#666A6E]">No status/param keys</span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-3 py-3">
+                                <span
+                                  className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                    log.status === "PROCESSED"
+                                      ? "bg-[#ECFDF5] text-[#059669]"
+                                      : "bg-[#FFF1F2] text-[#E11D48]"
+                                  }`}
+                                >
+                                  {log.status} • HTTP {log.httpStatus}
+                                </span>
+                                <div className="mt-1 max-w-[220px] text-[11px] text-[#666A6E]">
+                                  {log.errorMessage ?? `Matched (${log.latencyMs ?? 0}ms)`}
+                                </div>
+                              </td>
+                              <td className="px-3 py-3">
+                                <pre className="max-h-36 max-w-[360px] overflow-auto rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] p-2 font-mono text-[10.5px] text-[#2E3133]">
+                                  {JSON.stringify(log.rawPayload, null, 2)}
+                                </pre>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </HorizontalScrollTable>
+              )}
+            </SectionCard>
           )}
         </>
       )}

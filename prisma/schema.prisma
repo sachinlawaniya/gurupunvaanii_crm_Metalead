@@ -177,6 +177,8 @@ model Lead {
   status                LeadStatus  @default(RAW)
   erpLeadId             String?
   erpStatus             String?
+  erpLeadStage          String?
+  erpAnalysisParam      String?
   erpProjectName        String?
   erpStatusUpdatedAt    DateTime?
   erpVerificationStatus String?
@@ -347,4 +349,12 @@ model SocialPostInsight {
   @@index([platform, publishedAt(sort: Desc)])
   @@index([mediaType])
   @@map("social_post_insights")
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("app_settings")
 }

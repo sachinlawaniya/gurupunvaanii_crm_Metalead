@@ -6,24 +6,35 @@ import { pingRedisOnce } from "@/lib/redis";
 import { deliverCapiEventForLead } from "@/lib/capi-sync";
 import { logger } from "@/lib/logger";
 
+export const CAPI_PAUSE_SETTING_KEY = "capi_auto_push_paused";
+
+export async function isCapiAutoPushPaused(): Promise<boolean> {
+  const row = await prisma.appSetting.findUnique({
+    where: { key: CAPI_PAUSE_SETTING_KEY },
+  });
+  // Default to PAUSED (true) until explicitly resumed for manual review safety
+  return row ? row.value !== "false" : true;
+}
+
+export async function setCapiAutoPushPaused(paused: boolean): Promise<boolean> {
+  await prisma.appSetting.upsert({
+    where: { key: CAPI_PAUSE_SETTING_KEY },
+    create: { key: CAPI_PAUSE_SETTING_KEY, value: paused ? "true" : "false" },
+    update: { value: paused ? "true" : "false" },
+  });
+  return paused;
+}
+
 export interface IncomingErpReturnPayload {
   name?: string | null;
   projectName?: string | null;
   sourceName?: string | null;
   mobile?: string | null;
-  erpStatus: string;
-  erpLeadId?: string | null;
-  leadgenId?: string | null;
-  remarks?: string | null;
+  erpStatus?: string | null;
+  analysisParameter?: string | null;
   value?: number | null;
   currency?: string | null;
   rawPayload?: unknown;
-}
-
-export function extractLeadIdFromRemarks(remarks?: string | null): string | null {
-  if (!remarks) return null;
-  const match = remarks.match(/LeadID\s*:\s*(\d{8,})/i);
-  return match?.[1] ?? null;
 }
 
 export const DEFAULT_ERP_STATUS_RULES: Array<{
@@ -302,21 +313,38 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Draft entry in ERP — exclude from CAPI",
+    description: "Direct Status: Draft entry in ERP — exclude from CAPI",
+  },
+  {
+    erpStatus: "Site Visit Pending",
+    crmStage: "QUALIFIED",
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Site Visit Pending in ERP",
+  },
+  {
+    erpStatus: "Send to Enquiry",
+    crmStage: "RAW",
+    sendToCapi: false,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Send to Enquiry — pending qualification review",
   },
 ];
 
 export async function ensureDefaultErpStatusRules() {
-  const count = await prisma.erpStatusRule.count();
-  if (count > 0) return;
+  const existing = await prisma.erpStatusRule.findMany({
+    select: { erpStatus: true },
+  });
+  const existingLower = new Set(existing.map((r) => r.erpStatus.trim().toLowerCase()));
+  const missing = DEFAULT_ERP_STATUS_RULES.filter(
+    (r) => !existingLower.has(r.erpStatus.trim().toLowerCase())
+  );
+  if (missing.length === 0) return;
 
-  for (const rule of DEFAULT_ERP_STATUS_RULES) {
-    await prisma.erpStatusRule.upsert({
-      where: { erpStatus: rule.erpStatus },
-      update: {},
-      create: rule,
-    });
-  }
+  await prisma.erpStatusRule.createMany({
+    data: missing,
+    skipDuplicates: true,
+  });
 }
 
 function normalizeProjectToken(input?: string | null): string {
@@ -390,55 +418,16 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
   verificationNotes: string;
 }> {
   const { tenDigit } = normalizePhone(input.mobile);
-  const resolvedLeadgenId =
-    input.leadgenId?.trim() || extractLeadIdFromRemarks(input.remarks);
 
-  // 1. Direct leadgenId match (explicit or extracted from [LeadCRM] | LeadID: ... comment)
-  if (resolvedLeadgenId) {
-    const byLeadgen = await prisma.lead.findUnique({
-      where: { leadgenId: resolvedLeadgenId },
-    });
-    if (byLeadgen) {
-      const checks = [
-        input.leadgenId?.trim() ? "Leadgen ID matched" : "LeadID extracted from remarks",
-      ];
-      if (tenDigit && byLeadgen.phone10Digit === tenDigit) checks.push("Mobile verified");
-      if (namesLookSimilar(input.name, byLeadgen.name)) checks.push("Name verified");
-      return {
-        lead: byLeadgen,
-        verificationStatus: "VERIFIED",
-        verificationNotes: checks.join(" • "),
-      };
-    }
-  }
-
-  // 2. Direct erpLeadId match
-  if (input.erpLeadId?.trim()) {
-    const byErpId = await prisma.lead.findFirst({
-      where: { erpLeadId: input.erpLeadId.trim() },
-      orderBy: { createdAt: "desc" },
-    });
-    if (byErpId) {
-      const checks = ["ERP Lead ID matched"];
-      if (tenDigit && byErpId.phone10Digit === tenDigit) checks.push("Mobile verified");
-      if (namesLookSimilar(input.name, byErpId.name)) checks.push("Name verified");
-      return {
-        lead: byErpId,
-        verificationStatus: "VERIFIED",
-        verificationNotes: checks.join(" • "),
-      };
-    }
-  }
-
-  // 3. Strict requirement: without unique leadgen_id / erp_lead_id, BOTH mobile AND project_name are required
+  // Strict requirement: BOTH valid 10-digit mobile AND project_name are required
   const hasProjectInput = Boolean(normalizeProjectToken(input.projectName));
   if (!tenDigit || !hasProjectInput) {
     return {
       lead: null,
       verificationStatus: "UNMATCHED",
       verificationNotes: !tenDigit
-        ? "Missing valid 10-digit mobile number and lead ID"
-        : "Rejected: project_name (or erp_lead_id / leadgen_id) is required alongside mobile to prevent cross-project confusion",
+        ? "Missing valid 10-digit mobile number"
+        : "Rejected: project_name is required alongside mobile to prevent cross-project confusion",
     };
   }
 
@@ -497,7 +486,7 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
     }
   }
 
-  // If the same mobile + same project has multiple leads from different campaigns and no ID/source narrowed it to 1
+  // If the same mobile + same project has multiple leads from different campaigns and source_name did not narrow it to 1
   if (narrowed.length > 1) {
     const distinctCampaigns = new Set(
       narrowed.map((c) => c.campaignId ?? c.formId ?? c.id)
@@ -506,7 +495,7 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
       return {
         lead: null,
         verificationStatus: "AMBIGUOUS",
-        verificationNotes: `Mobile ${tenDigit} has ${distinctCampaigns.size} different campaigns/forms for project "${input.projectName}". Pass erp_lead_id, leadgen_id, or source_name to identify the exact campaign.`,
+        verificationNotes: `Mobile ${tenDigit} has ${distinctCampaigns.size} different campaigns/forms for project "${input.projectName}". Pass source_name (campaign/source) to identify the exact campaign.`,
       };
     }
   }
@@ -533,60 +522,87 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
 export async function processIncomingErpStatus(input: IncomingErpReturnPayload) {
   await ensureDefaultErpStatusRules();
 
-  const cleanedStatus = input.erpStatus.trim();
+  const cleanedStatus = input.erpStatus?.trim() || null;
+  const cleanedParam = input.analysisParameter?.trim() || null;
   const match = await matchLeadForErpReturn(input);
 
-  // Lookup rule case-insensitively or auto-discover new ERP status (CAPI OFF by default)
+  // Lookup or auto-discover rules for both incoming status and analysis_parameter (CAPI OFF by default)
   const existingRules = await prisma.erpStatusRule.findMany();
-  let rule = existingRules.find(
-    (r) => r.erpStatus.trim().toLowerCase() === cleanedStatus.toLowerCase()
-  );
-
-  if (!rule) {
-    rule = await prisma.erpStatusRule.create({
+  const findOrCreateRule = async (label: string | null, kind: "Status" | "Analysis Parameter") => {
+    if (!label) return null;
+    const found = existingRules.find(
+      (r) => r.erpStatus.trim().toLowerCase() === label.toLowerCase()
+    );
+    if (found) return found;
+    const created = await prisma.erpStatusRule.create({
       data: {
-        erpStatus: cleanedStatus,
+        erpStatus: label,
         crmStage: "RAW",
         sendToCapi: false,
         capiEventName: "QualifiedLead",
-        description: "Auto-discovered from ERP webhook (configure stage & CAPI rule)",
+        description: `Auto-discovered ${kind} from ERP webhook (configure stage & CAPI rule)`,
       },
     });
-  }
+    existingRules.push(created);
+    return created;
+  };
+
+  const statusRule = await findOrCreateRule(cleanedStatus, "Status");
+  const paramRule = await findOrCreateRule(cleanedParam, "Analysis Parameter");
+
+  // Precedence: CONVERTED > DISQUALIFIED > QUALIFIED (Analysis Parameter) > QUALIFIED (Direct Status) > RAW
+  const activeCandidates = [paramRule, statusRule].filter(
+    (r): r is NonNullable<typeof r> => Boolean(r && r.isActive)
+  );
+  const winningRule =
+    activeCandidates.find((r) => r.crmStage === "CONVERTED") ??
+    activeCandidates.find((r) => r.crmStage === "DISQUALIFIED") ??
+    (paramRule?.isActive && paramRule.crmStage === "QUALIFIED" ? paramRule : undefined) ??
+    (statusRule?.isActive && statusRule.crmStage === "QUALIFIED" ? statusRule : undefined) ??
+    paramRule ??
+    statusRule;
+
+  const capiAutoPaused = await isCapiAutoPushPaused();
 
   if (!match.lead) {
     return {
       matched: false,
       verificationStatus: match.verificationStatus,
       verificationNotes: match.verificationNotes,
-      rule,
+      rule: winningRule,
+      statusRule,
+      paramRule,
+      capiPaused: capiAutoPaused,
       capiTriggered: false,
-      capiResult: null as null | { synced?: boolean; queued?: boolean; error?: string },
+      capiResult: null as null | { synced?: boolean; queued?: boolean; paused?: boolean; reason?: string; error?: string },
     };
   }
 
   const lead = match.lead;
-  const nextStage: LeadStatus = rule.isActive ? rule.crmStage : lead.status;
-  const shouldSendCapi =
-    rule.isActive &&
-    rule.sendToCapi &&
+  const nextStage: LeadStatus = winningRule?.isActive ? winningRule.crmStage : lead.status;
+  const eligibleForCapi =
+    Boolean(winningRule?.isActive && winningRule?.sendToCapi) &&
     (nextStage === "QUALIFIED" || nextStage === "CONVERTED");
 
-  // Avoid duplicate CAPI fire if lead already sent this exact ERP status or already synced at same stage
+  const combinedErpLabel =
+    [cleanedStatus, cleanedParam].filter(Boolean).join(" • ") || lead.erpStatus || null;
+
+  // Avoid duplicate CAPI fire if lead already sent this exact stage/status
   const alreadySyncedSameStage =
     lead.capiSyncStatus === "SYNCED" &&
     lead.status === nextStage &&
-    lead.erpStatus?.toLowerCase() === cleanedStatus.toLowerCase();
+    lead.erpStatus?.toLowerCase() === (combinedErpLabel ?? "").toLowerCase();
 
-  const willTriggerCapi = shouldSendCapi && !alreadySyncedSameStage;
+  const shouldAutoDispatchCapi = !capiAutoPaused && eligibleForCapi && !alreadySyncedSameStage;
 
   await prisma.$transaction(async (tx) => {
     await tx.lead.update({
       where: { id: lead.id },
       data: {
         status: nextStage,
-        erpLeadId: input.erpLeadId?.trim() || lead.erpLeadId,
-        erpStatus: cleanedStatus,
+        erpStatus: combinedErpLabel,
+        erpLeadStage: cleanedStatus ?? lead.erpLeadStage,
+        erpAnalysisParam: cleanedParam ?? lead.erpAnalysisParam,
         erpProjectName: input.projectName?.trim() || lead.erpProjectName,
         erpStatusUpdatedAt: new Date(),
         erpVerificationStatus: match.verificationStatus,
@@ -594,7 +610,12 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
         conversionValue:
           input.value !== null && input.value !== undefined ? input.value : lead.conversionValue,
         currency: input.currency?.trim() || lead.currency,
-        capiSyncStatus: willTriggerCapi ? "PENDING" : lead.capiSyncStatus,
+        capiSyncStatus:
+          eligibleForCapi && lead.capiSyncStatus !== "SYNCED"
+            ? "PENDING"
+            : !eligibleForCapi && lead.capiSyncStatus === "PENDING"
+              ? "SKIPPED"
+              : lead.capiSyncStatus,
       },
     });
 
@@ -605,24 +626,41 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
         source: "ERP_WEBHOOK",
         payload: {
           erpStatus: cleanedStatus,
+          analysisParameter: cleanedParam,
+          combinedErpLabel,
           erpProjectName: input.projectName ?? null,
+          erpSourceName: input.sourceName ?? null,
           erpName: input.name ?? null,
           erpMobile: input.mobile ?? null,
-          erpLeadId: input.erpLeadId ?? null,
           verificationStatus: match.verificationStatus,
           verificationNotes: match.verificationNotes,
           mappedStage: nextStage,
-          sendToCapi: rule.sendToCapi,
-          capiEventName: rule.capiEventName,
-          remarks: input.remarks ?? null,
+          sendToCapi: winningRule?.sendToCapi ?? false,
+          capiAutoPaused,
+          capiEventName: winningRule?.capiEventName ?? "QualifiedLead",
         },
       },
     });
   });
 
-  let capiResult: { synced?: boolean; queued?: boolean; error?: string } | null = null;
+  let capiResult: {
+    synced?: boolean;
+    queued?: boolean;
+    paused?: boolean;
+    reason?: string;
+    error?: string;
+  } | null = null;
 
-  if (willTriggerCapi && (nextStage === "QUALIFIED" || nextStage === "CONVERTED")) {
+  if (capiAutoPaused && eligibleForCapi) {
+    capiResult = {
+      paused: true,
+      reason:
+        "Meta CAPI auto-push is PAUSED for manual review. Approve & click Send CAPI from LeadFlow dashboard when ready.",
+    };
+  } else if (
+    shouldAutoDispatchCapi &&
+    (nextStage === "QUALIFIED" || nextStage === "CONVERTED")
+  ) {
     const redisUp = await pingRedisOnce();
     if (redisUp) {
       await enqueueCapiSync({
@@ -637,7 +675,7 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
           leadId: lead.id,
           leadgenId: lead.leadgenId,
           status: nextStage,
-          eventNameOverride: rule.capiEventName,
+          eventNameOverride: winningRule?.capiEventName ?? "QualifiedLead",
           source: "ERP_WEBHOOK",
         });
         capiResult = { synced: res.synced, error: res.error };
@@ -656,8 +694,11 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
     verificationStatus: match.verificationStatus,
     verificationNotes: match.verificationNotes,
     mappedStage: nextStage,
-    rule,
-    capiTriggered: willTriggerCapi,
+    rule: winningRule,
+    statusRule,
+    paramRule,
+    capiPaused: capiAutoPaused,
+    capiTriggered: shouldAutoDispatchCapi,
     alreadySyncedSameStage,
     capiResult,
   };

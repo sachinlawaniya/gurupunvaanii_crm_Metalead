@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { ensureDefaultErpStatusRules } from "@/lib/erp-return";
+import {
+  ensureDefaultErpStatusRules,
+  isCapiAutoPushPaused,
+  setCapiAutoPushPaused,
+} from "@/lib/erp-return";
 import { getSessionConnectionId } from "@/lib/session";
 
 export async function GET(request: NextRequest) {
   await ensureDefaultErpStatusRules();
+  const capiAutoPushPaused = await isCapiAutoPushPaused();
 
   const { searchParams } = new URL(request.url);
   const search = searchParams.get("search")?.trim() ?? "";
@@ -39,6 +44,8 @@ export async function GET(request: NextRequest) {
         { erpLeadId: { contains: search, mode: "insensitive" } },
         { erpProjectName: { contains: search, mode: "insensitive" } },
         { erpStatus: { contains: search, mode: "insensitive" } },
+        { erpLeadStage: { contains: search, mode: "insensitive" } },
+        { erpAnalysisParam: { contains: search, mode: "insensitive" } },
         { campaignName: { contains: search, mode: "insensitive" } },
       ],
     });
@@ -66,6 +73,8 @@ export async function GET(request: NextRequest) {
           status: true,
           erpLeadId: true,
           erpStatus: true,
+          erpLeadStage: true,
+          erpAnalysisParam: true,
           erpProjectName: true,
           erpStatusUpdatedAt: true,
           erpVerificationStatus: true,
@@ -88,7 +97,7 @@ export async function GET(request: NextRequest) {
       prisma.webhookLog.findMany({
         where: { source: "ERP" },
         orderBy: { receivedAt: "desc" },
-        take: 30,
+        take: 50,
       }),
       prisma.lead.count({
         where: { ...scopeWhere, erpStatus: { not: null } },
@@ -111,7 +120,8 @@ export async function GET(request: NextRequest) {
 
   const enrichedLeads = leads.map((l) => {
     const mappedForm = l.formId ? formProjectMap.get(l.formId) : null;
-    const rule = l.erpStatus ? ruleByStatus.get(l.erpStatus.toLowerCase()) ?? null : null;
+    const ruleKey = l.erpAnalysisParam ?? l.erpLeadStage ?? l.erpStatus;
+    const rule = ruleKey ? ruleByStatus.get(ruleKey.toLowerCase()) ?? null : null;
     return {
       ...l,
       mappedProjectName: mappedForm?.projectName ?? l.erpProjectName ?? null,
@@ -127,7 +137,9 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  const unmatchedWebhooks = recentErpWebhooks.filter((w) => w.status === "FAILED");
+  const unmatchedWebhooks = recentErpWebhooks.filter(
+    (w) => w.status === "FAILED" || w.status === "REJECTED"
+  );
 
   return NextResponse.json({
     summary: {
@@ -137,9 +149,19 @@ export async function GET(request: NextRequest) {
       capiFailedCount,
       activeCapiRulesCount: rules.filter((r) => r.isActive && r.sendToCapi).length,
       unmatchedWebhookCount: unmatchedWebhooks.length,
+      capiAutoPushPaused,
     },
     leads: enrichedLeads,
     rules,
     recentErpWebhooks,
   });
+}
+
+export async function PATCH(request: NextRequest) {
+  const body = (await request.json().catch(() => ({}))) as { capiAutoPushPaused?: boolean };
+  if (typeof body.capiAutoPushPaused !== "boolean") {
+    return NextResponse.json({ error: "capiAutoPushPaused boolean is required" }, { status: 400 });
+  }
+  const paused = await setCapiAutoPushPaused(body.capiAutoPushPaused);
+  return NextResponse.json({ ok: true, capiAutoPushPaused: paused });
 }
