@@ -53,7 +53,15 @@ function safeSecretMatch(provided: string | null | undefined, expected: string):
 
 function sanitizePayloadForLog(
   rawObj: Record<string, unknown>,
-  meta?: { method: string; contentType: string; userAgent?: string | null; queryKeys?: string[]; bodyKeys?: string[] }
+  meta?: {
+    method: string;
+    contentType: string;
+    contentLength?: string | null;
+    rawBodyLength: number;
+    userAgent?: string | null;
+    queryKeys?: string[];
+    bodyKeys?: string[];
+  }
 ): Record<string, unknown> {
   const redactedKeys = new Set(["key", "secret", "token", "api_key", "apikey"]);
   const out: Record<string, unknown> = {};
@@ -66,25 +74,30 @@ function sanitizePayloadForLog(
   return out;
 }
 
-function unwrapNestedObject(val: unknown): Record<string, unknown> {
-  if (Array.isArray(val) && val.length > 0 && val[0] && typeof val[0] === "object") {
-    return unwrapNestedObject(val[0]);
+function unwrapNestedObject(val: unknown, depth = 0): Record<string, unknown> {
+  if (depth > 3) return {};
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return unwrapNestedObject(JSON.parse(trimmed), depth + 1);
+      } catch {
+        // ignore nested JSON parse failure
+      }
+    }
+    return trimmed ? { _rawText: trimmed.slice(0, 1000) } : {};
+  }
+  if (Array.isArray(val) && val.length > 0) {
+    return unwrapNestedObject(val[0], depth + 1);
   }
   if (!val || typeof val !== "object") return {};
   const obj = val as Record<string, unknown>;
   for (const wrapperKey of ["data", "lead", "payload", "body"]) {
     const inner = obj[wrapperKey];
-    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
-      return { ...obj, ...(inner as Record<string, unknown>) };
-    }
-    if (typeof inner === "string" && inner.trim().startsWith("{")) {
-      try {
-        const parsedInner = JSON.parse(inner);
-        if (parsedInner && typeof parsedInner === "object") {
-          return { ...obj, ...(parsedInner as Record<string, unknown>) };
-        }
-      } catch {
-        // ignore nested JSON parse failure
+    if (inner && (typeof inner === "object" || typeof inner === "string")) {
+      const unwrapped = unwrapNestedObject(inner, depth + 1);
+      if (Object.keys(unwrapped).length > 0) {
+        return { ...obj, ...unwrapped };
       }
     }
   }
@@ -95,16 +108,18 @@ async function parseIncomingRequestPayload(request: NextRequest): Promise<{
   merged: Record<string, unknown>;
   queryKeys: string[];
   bodyKeys: string[];
+  rawBodyLength: number;
 }> {
   const url = new URL(request.url);
   const queryObj: Record<string, unknown> = Object.fromEntries(url.searchParams.entries());
   const queryKeys = Object.keys(queryObj);
   if (request.method === "GET") {
-    return { merged: queryObj, queryKeys, bodyKeys: [] };
+    return { merged: queryObj, queryKeys, bodyKeys: [], rawBodyLength: 0 };
   }
 
   const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
   let bodyObj: Record<string, unknown> = {};
+  let rawBodyLength = 0;
 
   if (contentType.includes("multipart/form-data")) {
     try {
@@ -114,11 +129,13 @@ async function parseIncomingRequestPayload(request: NextRequest): Promise<{
         entries[k] = typeof v === "string" ? v : v.name;
       });
       bodyObj = entries;
+      rawBodyLength = Object.keys(entries).length;
     } catch {
       bodyObj = { _parseError: "Failed to parse multipart/form-data" };
     }
   } else {
     const text = (await request.text().catch(() => "")).trim();
+    rawBodyLength = text.length;
     if (text) {
       if (contentType.includes("application/x-www-form-urlencoded")) {
         bodyObj = Object.fromEntries(new URLSearchParams(text).entries());
@@ -129,9 +146,12 @@ async function parseIncomingRequestPayload(request: NextRequest): Promise<{
           if (text.includes("=")) {
             bodyObj = Object.fromEntries(new URLSearchParams(text).entries());
           } else {
-            bodyObj = { _rawText: text.slice(0, 500) };
+            bodyObj = { _rawText: text.slice(0, 1000) };
           }
         }
+      }
+      if (Object.keys(bodyObj).length === 0) {
+        bodyObj = { _rawBodyPreview: text.slice(0, 1000) };
       }
     }
   }
@@ -140,13 +160,14 @@ async function parseIncomingRequestPayload(request: NextRequest): Promise<{
     merged: { ...queryObj, ...bodyObj },
     queryKeys,
     bodyKeys: Object.keys(bodyObj),
+    rawBodyLength,
   };
 }
 
 async function handleErpWebhook(
   request: NextRequest,
   rawObj: Record<string, unknown>,
-  requestMeta: { queryKeys: string[]; bodyKeys: string[] }
+  requestMeta: { queryKeys: string[]; bodyKeys: string[]; rawBodyLength: number }
 ) {
   const startedAt = Date.now();
   const rawSecret = getEnv().ERP_RETURN_WEBHOOK_SECRET;
@@ -174,6 +195,8 @@ async function handleErpWebhook(
   const safeRawPayload = sanitizePayloadForLog(rawObj, {
     method: request.method,
     contentType: request.headers.get("content-type") ?? "none",
+    contentLength: request.headers.get("content-length"),
+    rawBodyLength: requestMeta.rawBodyLength,
     userAgent: request.headers.get("user-agent"),
     queryKeys: requestMeta.queryKeys,
     bodyKeys: requestMeta.bodyKeys,
@@ -309,11 +332,11 @@ async function handleErpWebhook(
  * Receives Name, Project Name, Source Name, Mobile No, Status, and Analysis Parameter -> verifies parameters -> updates stage.
  */
 export async function POST(request: NextRequest) {
-  const { merged, queryKeys, bodyKeys } = await parseIncomingRequestPayload(request);
-  return handleErpWebhook(request, merged, { queryKeys, bodyKeys });
+  const { merged, queryKeys, bodyKeys, rawBodyLength } = await parseIncomingRequestPayload(request);
+  return handleErpWebhook(request, merged, { queryKeys, bodyKeys, rawBodyLength });
 }
 
 export async function GET(request: NextRequest) {
-  const { merged, queryKeys, bodyKeys } = await parseIncomingRequestPayload(request);
-  return handleErpWebhook(request, merged, { queryKeys, bodyKeys });
+  const { merged, queryKeys, bodyKeys, rawBodyLength } = await parseIncomingRequestPayload(request);
+  return handleErpWebhook(request, merged, { queryKeys, bodyKeys, rawBodyLength });
 }
