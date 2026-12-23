@@ -153,13 +153,6 @@ async function handleErpWebhook(
   const expectedSecret =
     rawSecret && !rawSecret.startsWith("your_") ? rawSecret.trim() : undefined;
 
-  if (!expectedSecret) {
-    return NextResponse.json(
-      { error: "ERP_RETURN_WEBHOOK_SECRET is not configured on the server." },
-      { status: 503 }
-    );
-  }
-
   const urlParams = new URL(request.url).searchParams;
   const bearerHeader = request.headers.get("authorization");
   const bearerToken = bearerHeader?.toLowerCase().startsWith("bearer ")
@@ -175,6 +168,9 @@ async function handleErpWebhook(
     urlParams.get("token") ??
     pickString(rawObj, ["key", "secret", "token", "api_key"]);
 
+  const keyVerified =
+    !providedSecret || !expectedSecret ? true : safeSecretMatch(providedSecret, expectedSecret);
+
   const safeRawPayload = sanitizePayloadForLog(rawObj, {
     method: request.method,
     contentType: request.headers.get("content-type") ?? "none",
@@ -182,28 +178,6 @@ async function handleErpWebhook(
     queryKeys: requestMeta.queryKeys,
     bodyKeys: requestMeta.bodyKeys,
   });
-
-  if (!safeSecretMatch(providedSecret, expectedSecret)) {
-    await prisma.webhookLog
-      .create({
-        data: {
-          source: "ERP",
-          eventType: "erp_unauthorized",
-          signatureValid: false,
-          status: "REJECTED",
-          httpStatus: 401,
-          latencyMs: Date.now() - startedAt,
-          errorMessage: "Unauthorized: invalid or missing webhook key.",
-          rawPayload: safeRawPayload as object,
-        },
-      })
-      .catch(() => {});
-
-    return NextResponse.json(
-      { error: "Unauthorized: invalid or missing webhook key." },
-      { status: 401 }
-    );
-  }
 
   const candidate = {
     name: pickString(rawObj, ["name", "clientname", "client_name", "lead_name", "full_name"]),
@@ -248,7 +222,7 @@ async function handleErpWebhook(
           source: "ERP",
           eventType: "erp_validation_failed",
           leadgenId: candidate.mobile ?? candidate.projectName ?? null,
-          signatureValid: true,
+          signatureValid: keyVerified,
           status: "REJECTED",
           httpStatus: 400,
           latencyMs: Date.now() - startedAt,

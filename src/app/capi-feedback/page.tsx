@@ -1084,11 +1084,10 @@ export default function CapiFeedbackDashboardPage() {
 
                     <div>
                       <div className="mb-1 font-semibold text-[#2E3133]">
-                        Required Security Key (Header or URL Query)
+                        Authentication (Open — No Key Required)
                       </div>
-                      <pre className="overflow-x-auto rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] p-3 font-mono text-[11px] text-[#B8660C]">
-{`Header: x-erp-webhook-secret: <ERP_RETURN_WEBHOOK_SECRET>
-(or URL param: ?key=<ERP_RETURN_WEBHOOK_SECRET>)`}
+                      <pre className="overflow-x-auto rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] p-3 font-mono text-[11px] text-[#2E3133]">
+{`Direct POST or GET requests are accepted without any API key or secret header.`}
                       </pre>
                     </div>
 
@@ -1113,7 +1112,7 @@ export default function CapiFeedbackDashboardPage() {
                         Option B: GET Query URL (for StrategicERP URL trigger)
                       </div>
                       <pre className="overflow-x-auto rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] p-3 font-mono text-[11px] text-[#2E3133]">
-{`${webhookUrl}?key=YOUR_SECRET_KEY&name=Neetu&project_name=Guru%20Punvaanii%20EKA&mobile=9008002842&status=Site%20Visit%20Scheduled&analysis_parameter=Site%20Visited&source_name=Meta_EKA_Static_Dec_14`}
+{`${webhookUrl}?name=Neetu&project_name=Guru%20Punvaanii%20EKA&mobile=9008002842&status=Site%20Visit%20Scheduled&analysis_parameter=Site%20Visited&source_name=Meta_EKA_Static_Dec_14`}
                       </pre>
                     </div>
                   </div>
@@ -1127,10 +1126,9 @@ export default function CapiFeedbackDashboardPage() {
                     <div className="grid gap-3 sm:grid-cols-2">
                       <input
                         type="password"
-                        required
                         value={simSecret}
                         onChange={(e) => setSimSecret(e.target.value)}
-                        placeholder="Webhook Secret Key (ERP_RETURN_WEBHOOK_SECRET)"
+                        placeholder="Webhook Secret Key (Optional — leave blank if not required)"
                         className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-[#2E3133] sm:col-span-2"
                       />
                       <input
