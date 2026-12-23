@@ -6,9 +6,21 @@ import { getEnv } from "@/lib/env";
 import { processIncomingErpStatus } from "@/lib/erp-return";
 import { logger } from "@/lib/logger";
 
+function normalizeKeyName(k: string): string {
+  return k.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 function pickString(obj: Record<string, unknown>, keys: string[]): string | undefined {
+  const byExact = obj;
   for (const key of keys) {
-    const val = obj[key];
+    const val = byExact[key];
+    if (typeof val === "string" && val.trim().length > 0) return val.trim();
+    if (typeof val === "number") return String(val);
+  }
+  const normalizedTarget = new Set(keys.map(normalizeKeyName));
+  for (const [k, val] of Object.entries(obj)) {
+    if (k.startsWith("_")) continue;
+    if (!normalizedTarget.has(normalizeKeyName(k))) continue;
     if (typeof val === "string" && val.trim().length > 0) return val.trim();
     if (typeof val === "number") return String(val);
   }
@@ -39,18 +51,102 @@ function safeSecretMatch(provided: string | null | undefined, expected: string):
   return crypto.timingSafeEqual(a, b);
 }
 
-function sanitizePayloadForLog(rawObj: Record<string, unknown>): Record<string, unknown> {
+function sanitizePayloadForLog(
+  rawObj: Record<string, unknown>,
+  meta?: { method: string; contentType: string; userAgent?: string | null; queryKeys?: string[]; bodyKeys?: string[] }
+): Record<string, unknown> {
   const redactedKeys = new Set(["key", "secret", "token", "api_key", "apikey"]);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawObj)) {
     out[k] = redactedKeys.has(k.toLowerCase()) ? "***" : v;
   }
+  if (meta) {
+    out._request = meta;
+  }
   return out;
+}
+
+function unwrapNestedObject(val: unknown): Record<string, unknown> {
+  if (Array.isArray(val) && val.length > 0 && val[0] && typeof val[0] === "object") {
+    return unwrapNestedObject(val[0]);
+  }
+  if (!val || typeof val !== "object") return {};
+  const obj = val as Record<string, unknown>;
+  for (const wrapperKey of ["data", "lead", "payload", "body"]) {
+    const inner = obj[wrapperKey];
+    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+      return { ...obj, ...(inner as Record<string, unknown>) };
+    }
+    if (typeof inner === "string" && inner.trim().startsWith("{")) {
+      try {
+        const parsedInner = JSON.parse(inner);
+        if (parsedInner && typeof parsedInner === "object") {
+          return { ...obj, ...(parsedInner as Record<string, unknown>) };
+        }
+      } catch {
+        // ignore nested JSON parse failure
+      }
+    }
+  }
+  return obj;
+}
+
+async function parseIncomingRequestPayload(request: NextRequest): Promise<{
+  merged: Record<string, unknown>;
+  queryKeys: string[];
+  bodyKeys: string[];
+}> {
+  const url = new URL(request.url);
+  const queryObj: Record<string, unknown> = Object.fromEntries(url.searchParams.entries());
+  const queryKeys = Object.keys(queryObj);
+  if (request.method === "GET") {
+    return { merged: queryObj, queryKeys, bodyKeys: [] };
+  }
+
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  let bodyObj: Record<string, unknown> = {};
+
+  if (contentType.includes("multipart/form-data")) {
+    try {
+      const fd = await request.formData();
+      const entries: Record<string, unknown> = {};
+      fd.forEach((v, k) => {
+        entries[k] = typeof v === "string" ? v : v.name;
+      });
+      bodyObj = entries;
+    } catch {
+      bodyObj = { _parseError: "Failed to parse multipart/form-data" };
+    }
+  } else {
+    const text = (await request.text().catch(() => "")).trim();
+    if (text) {
+      if (contentType.includes("application/x-www-form-urlencoded")) {
+        bodyObj = Object.fromEntries(new URLSearchParams(text).entries());
+      } else {
+        try {
+          bodyObj = unwrapNestedObject(JSON.parse(text));
+        } catch {
+          if (text.includes("=")) {
+            bodyObj = Object.fromEntries(new URLSearchParams(text).entries());
+          } else {
+            bodyObj = { _rawText: text.slice(0, 500) };
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    merged: { ...queryObj, ...bodyObj },
+    queryKeys,
+    bodyKeys: Object.keys(bodyObj),
+  };
 }
 
 async function handleErpWebhook(
   request: NextRequest,
-  rawObj: Record<string, unknown>
+  rawObj: Record<string, unknown>,
+  requestMeta: { queryKeys: string[]; bodyKeys: string[] }
 ) {
   const startedAt = Date.now();
   const rawSecret = getEnv().ERP_RETURN_WEBHOOK_SECRET;
@@ -76,9 +172,33 @@ async function handleErpWebhook(
     bearerToken ??
     urlParams.get("secret") ??
     urlParams.get("key") ??
-    urlParams.get("token");
+    urlParams.get("token") ??
+    pickString(rawObj, ["key", "secret", "token", "api_key"]);
+
+  const safeRawPayload = sanitizePayloadForLog(rawObj, {
+    method: request.method,
+    contentType: request.headers.get("content-type") ?? "none",
+    userAgent: request.headers.get("user-agent"),
+    queryKeys: requestMeta.queryKeys,
+    bodyKeys: requestMeta.bodyKeys,
+  });
 
   if (!safeSecretMatch(providedSecret, expectedSecret)) {
+    await prisma.webhookLog
+      .create({
+        data: {
+          source: "ERP",
+          eventType: "erp_unauthorized",
+          signatureValid: false,
+          status: "REJECTED",
+          httpStatus: 401,
+          latencyMs: Date.now() - startedAt,
+          errorMessage: "Unauthorized: invalid or missing webhook key.",
+          rawPayload: safeRawPayload as object,
+        },
+      })
+      .catch(() => {});
+
     return NextResponse.json(
       { error: "Unauthorized: invalid or missing webhook key." },
       { status: 401 }
@@ -111,11 +231,17 @@ async function handleErpWebhook(
     currency: pickString(rawObj, ["currency"]),
   };
 
-  const safeRawPayload = sanitizePayloadForLog(rawObj);
   const parsed = normalizedErpSchema.safeParse(candidate);
   if (!parsed.success) {
-    const errText =
-      "Rejected: mobile, project_name, and at least one of status or analysis_parameter are required.";
+    const missingFields: string[] = [];
+    if (!candidate.mobile) missingFields.push("mobile");
+    if (!candidate.projectName) missingFields.push("project_name");
+    if (!candidate.erpStatus && !candidate.analysisParameter) {
+      missingFields.push("status or analysis_parameter");
+    }
+    const receivedKeys = Object.keys(safeRawPayload).filter((k) => k !== "_request");
+    const errText = `Rejected: Missing [${missingFields.join(", ")}]. Received keys: [${receivedKeys.join(", ") || "none"}] via ${request.method} (${request.headers.get("content-type") ?? "no content-type"}).`;
+
     await prisma.webhookLog
       .create({
         data: {
@@ -136,6 +262,8 @@ async function handleErpWebhook(
       {
         ok: false,
         error: errText,
+        missingFields,
+        receivedKeys,
         details: parsed.error.flatten(),
       },
       { status: 400 }
@@ -203,30 +331,15 @@ async function handleErpWebhook(
 }
 
 /**
- * StrategicERP Return Webhook (POST JSON/form or GET query params)
- * Receives Name, Project Name, Source Name, Mobile No, and ERP Status -> verifies parameters -> updates stage -> sends CAPI per configurable rules.
+ * StrategicERP Return Webhook (POST JSON / form-urlencoded / multipart / raw or GET query params)
+ * Receives Name, Project Name, Source Name, Mobile No, Status, and Analysis Parameter -> verifies parameters -> updates stage.
  */
 export async function POST(request: NextRequest) {
-  const contentType = request.headers.get("content-type") ?? "";
-  let rawObj: Record<string, unknown> = {};
-
-  if (contentType.includes("application/x-www-form-urlencoded")) {
-    const text = await request.text();
-    const params = new URLSearchParams(text);
-    rawObj = Object.fromEntries(params.entries());
-  } else {
-    try {
-      rawObj = (await request.json()) as Record<string, unknown>;
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON or form payload" }, { status: 400 });
-    }
-  }
-
-  return handleErpWebhook(request, rawObj);
+  const { merged, queryKeys, bodyKeys } = await parseIncomingRequestPayload(request);
+  return handleErpWebhook(request, merged, { queryKeys, bodyKeys });
 }
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const rawObj = Object.fromEntries(searchParams.entries());
-  return handleErpWebhook(request, rawObj);
+  const { merged, queryKeys, bodyKeys } = await parseIncomingRequestPayload(request);
+  return handleErpWebhook(request, merged, { queryKeys, bodyKeys });
 }
