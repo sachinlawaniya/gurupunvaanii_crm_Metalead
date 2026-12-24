@@ -242,10 +242,14 @@ export function SyncStatusBadge({
   );
 }
 
+export function formatLeadStatusLabel(status: LeadStatusValue): string {
+  return status === "RAW" ? "IN PROCESS" : status;
+}
+
 export function LeadStatusBadge({ status }: { status: LeadStatusValue }) {
   const styles: Record<LeadStatusValue, string> = {
-    RAW: "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]",
-    QUALIFIED: "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]",
+    RAW: "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]",
+    QUALIFIED: "border-[#D97D16]/40 bg-[#FFF5E8] text-[#D97D16]",
     DISQUALIFIED: "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]",
     CONVERTED: "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]",
   };
@@ -254,7 +258,7 @@ export function LeadStatusBadge({ status }: { status: LeadStatusValue }) {
     <span
       className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${styles[status]}`}
     >
-      {status}
+      {formatLeadStatusLabel(status)}
     </span>
   );
 }

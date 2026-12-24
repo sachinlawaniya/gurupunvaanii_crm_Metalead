@@ -3,13 +3,19 @@ import { prisma } from "@/lib/db";
 import {
   ensureDefaultErpStatusRules,
   isCapiAutoPushPaused,
+  isErpWebhookKeyRequired,
+  listErpStatusRulesWithFlags,
   setCapiAutoPushPaused,
+  setErpWebhookKeyRequired,
 } from "@/lib/erp-return";
 import { getSessionConnectionId } from "@/lib/session";
 
 export async function GET(request: NextRequest) {
   await ensureDefaultErpStatusRules();
-  const capiAutoPushPaused = await isCapiAutoPushPaused();
+  const [capiAutoPushPaused, erpWebhookRequireKey] = await Promise.all([
+    isCapiAutoPushPaused(),
+    isErpWebhookKeyRequired(),
+  ]);
 
   const { searchParams } = new URL(request.url);
   const search = searchParams.get("search")?.trim() ?? "";
@@ -88,9 +94,7 @@ export async function GET(request: NextRequest) {
           createdAt: true,
         },
       }),
-      prisma.erpStatusRule.findMany({
-        orderBy: [{ sendToCapi: "desc" }, { erpStatus: "asc" }],
-      }),
+      listErpStatusRulesWithFlags(),
       prisma.metaFormMapping.findMany({
         select: { formId: true, projectName: true, formName: true },
       }),
@@ -150,6 +154,7 @@ export async function GET(request: NextRequest) {
       activeCapiRulesCount: rules.filter((r) => r.isActive && r.sendToCapi).length,
       unmatchedWebhookCount: unmatchedWebhooks.length,
       capiAutoPushPaused,
+      erpWebhookRequireKey,
     },
     leads: enrichedLeads,
     rules,
@@ -158,10 +163,32 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const body = (await request.json().catch(() => ({}))) as { capiAutoPushPaused?: boolean };
-  if (typeof body.capiAutoPushPaused !== "boolean") {
-    return NextResponse.json({ error: "capiAutoPushPaused boolean is required" }, { status: 400 });
+  const body = (await request.json().catch(() => ({}))) as {
+    capiAutoPushPaused?: boolean;
+    erpWebhookRequireKey?: boolean;
+  };
+  if (
+    typeof body.capiAutoPushPaused !== "boolean" &&
+    typeof body.erpWebhookRequireKey !== "boolean"
+  ) {
+    return NextResponse.json(
+      { error: "Provide capiAutoPushPaused or erpWebhookRequireKey boolean" },
+      { status: 400 }
+    );
   }
-  const paused = await setCapiAutoPushPaused(body.capiAutoPushPaused);
-  return NextResponse.json({ ok: true, capiAutoPushPaused: paused });
+
+  const out: {
+    ok: boolean;
+    capiAutoPushPaused?: boolean;
+    erpWebhookRequireKey?: boolean;
+  } = { ok: true };
+
+  if (typeof body.capiAutoPushPaused === "boolean") {
+    out.capiAutoPushPaused = await setCapiAutoPushPaused(body.capiAutoPushPaused);
+  }
+  if (typeof body.erpWebhookRequireKey === "boolean") {
+    out.erpWebhookRequireKey = await setErpWebhookKeyRequired(body.erpWebhookRequireKey);
+  }
+
+  return NextResponse.json(out);
 }

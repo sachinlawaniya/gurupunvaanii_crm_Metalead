@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { processIncomingErpStatus } from "@/lib/erp-return";
+import { isErpWebhookKeyRequired, processIncomingErpStatus } from "@/lib/erp-return";
 import { logger } from "@/lib/logger";
 
 function normalizeKeyName(k: string): string {
@@ -61,6 +61,9 @@ function sanitizePayloadForLog(
     userAgent?: string | null;
     queryKeys?: string[];
     bodyKeys?: string[];
+    authMode?: string;
+    keyProvided?: boolean;
+    keyRequired?: boolean;
   }
 ): Record<string, unknown> {
   const redactedKeys = new Set(["key", "secret", "token", "api_key", "apikey"]);
@@ -189,8 +192,15 @@ async function handleErpWebhook(
     urlParams.get("token") ??
     pickString(rawObj, ["key", "secret", "token", "api_key"]);
 
-  const keyVerified =
-    !providedSecret || !expectedSecret ? true : safeSecretMatch(providedSecret, expectedSecret);
+  const keyRequired = await isErpWebhookKeyRequired();
+  const hasValidKey = Boolean(
+    providedSecret && expectedSecret && safeSecretMatch(providedSecret, expectedSecret)
+  );
+  const authMode = providedSecret
+    ? hasValidKey
+      ? "Key Verified"
+      : "Invalid Key"
+    : "No Key";
 
   const safeRawPayload = sanitizePayloadForLog(rawObj, {
     method: request.method,
@@ -200,7 +210,37 @@ async function handleErpWebhook(
     userAgent: request.headers.get("user-agent"),
     queryKeys: requestMeta.queryKeys,
     bodyKeys: requestMeta.bodyKeys,
+    authMode,
+    keyProvided: Boolean(providedSecret),
+    keyRequired,
   });
+
+  if (keyRequired && !hasValidKey) {
+    const authErr = providedSecret
+      ? "Unauthorized: invalid webhook secret key."
+      : "Unauthorized: webhook secret key is required (strict mode ON).";
+    await prisma.webhookLog
+      .create({
+        data: {
+          source: "ERP",
+          eventType: "erp_unauthorized",
+          signatureValid: false,
+          status: "REJECTED",
+          httpStatus: 401,
+          latencyMs: Date.now() - startedAt,
+          errorMessage: authErr,
+          rawPayload: safeRawPayload as object,
+        },
+      })
+      .catch(() => {});
+
+    return NextResponse.json(
+      { ok: false, error: authErr, authMode },
+      { status: 401 }
+    );
+  }
+
+  const keyVerified = hasValidKey;
 
   const candidate = {
     name: pickString(rawObj, ["name", "clientname", "client_name", "lead_name", "full_name"]),
@@ -276,7 +316,7 @@ async function handleErpWebhook(
       source: "ERP",
       eventType: `erp_status_${eventLabel}`,
       leadgenId: parsed.data.mobile,
-      signatureValid: true,
+      signatureValid: keyVerified,
       status: "QUEUED",
       httpStatus: 200,
       rawPayload: safeRawPayload as object,
@@ -314,6 +354,8 @@ async function handleErpWebhook(
       verificationStatus: result.verificationStatus,
       capiPaused: result.capiPaused,
       capiTriggered: result.capiTriggered,
+      authMode,
+      keyRequired,
     },
     "Processed StrategicERP return webhook"
   );
@@ -321,6 +363,8 @@ async function handleErpWebhook(
   return NextResponse.json(
     {
       ok: result.matched,
+      authMode,
+      keyRequired,
       ...result,
     },
     { status: httpStatus }

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   EmptyState,
+  formatLeadStatusLabel,
   LeadStatusBadge,
   LeadStatusValue,
   PageHeader,
@@ -47,6 +48,9 @@ interface LeadRecord {
   rawFieldData: Array<{ name: string; values: string[] }>;
   status: LeadStatusValue;
   erpLeadId: string | null;
+  erpStatus?: string | null;
+  erpLeadStage?: string | null;
+  erpAnalysisParam?: string | null;
   erpSyncStatus: SyncStatusValue;
   erpInDlq: boolean;
   erpLastError: string | null;
@@ -212,14 +216,15 @@ export function LeadDashboardView() {
         error?: string;
       };
       if (!res.ok) throw new Error(json.error ?? "Status update failed");
+      const displayStatus = formatLeadStatusLabel(status);
       showToast(
         json.capiDelivered
-          ? `Lead marked ${status} and synced to Meta CAPI.`
+          ? `Lead marked ${displayStatus} and synced to Meta CAPI.`
           : json.capiQueued
-            ? `Lead marked ${status} and queued for Meta CAPI.`
+            ? `Lead marked ${displayStatus} and queued for Meta CAPI.`
             : json.capiError
-              ? `Lead marked ${status}, CAPI failed: ${json.capiError}`
-              : `Lead marked ${status}.`,
+              ? `Lead marked ${displayStatus}, CAPI failed: ${json.capiError}`
+              : `Lead marked ${displayStatus}.`,
         json.capiError ? "err" : "ok"
       );
       await loadLeads();
@@ -355,7 +360,7 @@ export function LeadDashboardView() {
             className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
           >
             <option value="">All Statuses</option>
-            <option value="RAW">RAW</option>
+            <option value="RAW">IN PROCESS</option>
             <option value="QUALIFIED">QUALIFIED</option>
             <option value="CONVERTED">CONVERTED</option>
             <option value="DISQUALIFIED">DISQUALIFIED</option>
@@ -523,6 +528,11 @@ export function LeadDashboardView() {
                     </td>
                     <td className="px-3 py-3">
                       <LeadStatusBadge status={lead.status} />
+                      {(lead.erpAnalysisParam || lead.erpStatus) && (
+                        <div className="mt-1 max-w-[170px] truncate text-[11px] font-medium text-[#666A6E]" title={lead.erpStatus ?? lead.erpAnalysisParam ?? undefined}>
+                          {lead.erpAnalysisParam ?? lead.erpStatus}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-3">
                       <SyncStatusBadge

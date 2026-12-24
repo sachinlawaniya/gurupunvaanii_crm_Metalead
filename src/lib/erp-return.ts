@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { Lead, LeadStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizePhone } from "@/lib/normalize";
@@ -7,6 +8,7 @@ import { deliverCapiEventForLead } from "@/lib/capi-sync";
 import { logger } from "@/lib/logger";
 
 export const CAPI_PAUSE_SETTING_KEY = "capi_auto_push_paused";
+export const ERP_WEBHOOK_KEY_SETTING_KEY = "erp_webhook_require_key";
 
 export async function isCapiAutoPushPaused(): Promise<boolean> {
   const row = await prisma.appSetting.findUnique({
@@ -25,6 +27,23 @@ export async function setCapiAutoPushPaused(paused: boolean): Promise<boolean> {
   return paused;
 }
 
+export async function isErpWebhookKeyRequired(): Promise<boolean> {
+  const row = await prisma.appSetting.findUnique({
+    where: { key: ERP_WEBHOOK_KEY_SETTING_KEY },
+  });
+  // Default to false (accepts both keyed & key-free calls) until strict toggle is enabled
+  return row ? row.value === "true" : false;
+}
+
+export async function setErpWebhookKeyRequired(required: boolean): Promise<boolean> {
+  await prisma.appSetting.upsert({
+    where: { key: ERP_WEBHOOK_KEY_SETTING_KEY },
+    create: { key: ERP_WEBHOOK_KEY_SETTING_KEY, value: required ? "true" : "false" },
+    update: { value: required ? "true" : "false" },
+  });
+  return required;
+}
+
 export interface IncomingErpReturnPayload {
   name?: string | null;
   projectName?: string | null;
@@ -35,6 +54,46 @@ export interface IncomingErpReturnPayload {
   value?: number | null;
   currency?: string | null;
   rawPayload?: unknown;
+}
+
+export function deriveCrmStageFromFlags(input: {
+  metaQualify: boolean;
+  projectQualify: boolean;
+  isJunk: boolean;
+  currentStage?: LeadStatus;
+}): LeadStatus {
+  if (input.isJunk) return "DISQUALIFIED";
+  if (input.currentStage === "CONVERTED" && (input.metaQualify || input.projectQualify)) {
+    return "CONVERTED";
+  }
+  if (input.metaQualify || input.projectQualify) return "QUALIFIED";
+  return "RAW";
+}
+
+const CROSS_PROJECT_OR_MISMATCH_PARAMS = new Set([
+  "cross pitched to other gpp project",
+  "booked in other project",
+  "booked in other gpp project",
+  "price mismatch",
+  "property mismatch",
+]);
+
+export function defaultFlagsForRule(erpStatus: string, crmStage: LeadStatus, sendToCapi: boolean) {
+  if (crmStage === "DISQUALIFIED") {
+    return { metaQualify: false, projectQualify: false, isJunk: true };
+  }
+  if (crmStage === "CONVERTED") {
+    return { metaQualify: true, projectQualify: true, isJunk: false };
+  }
+  if (crmStage === "QUALIFIED") {
+    const isCrossOrMismatch = CROSS_PROJECT_OR_MISMATCH_PARAMS.has(erpStatus.trim().toLowerCase());
+    return {
+      metaQualify: sendToCapi || true,
+      projectQualify: !isCrossOrMismatch,
+      isJunk: false,
+    };
+  }
+  return { metaQualify: false, projectQualify: false, isJunk: false };
 }
 
 export const DEFAULT_ERP_STATUS_RULES: Array<{
@@ -254,10 +313,10 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   // Standard ERP Lead Stages & Conversions
   {
     erpStatus: "Interested",
-    crmStage: "QUALIFIED",
-    sendToCapi: true,
+    crmStage: "RAW",
+    sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Prospect marked Interested in ERP",
+    description: "Open ERP follow-up bucket (includes RNR) — wait for Analysis Parameter or Milestone Status",
   },
   {
     erpStatus: "Site Visit Scheduled",
@@ -338,13 +397,175 @@ export async function ensureDefaultErpStatusRules() {
   const existingLower = new Set(existing.map((r) => r.erpStatus.trim().toLowerCase()));
   const missing = DEFAULT_ERP_STATUS_RULES.filter(
     (r) => !existingLower.has(r.erpStatus.trim().toLowerCase())
-  );
+  ).map((r) => ({
+    ...r,
+    ...defaultFlagsForRule(r.erpStatus, r.crmStage, r.sendToCapi),
+  }));
   if (missing.length === 0) return;
 
-  await prisma.erpStatusRule.createMany({
-    data: missing,
-    skipDuplicates: true,
+  try {
+    await prisma.erpStatusRule.createMany({
+      data: missing,
+      skipDuplicates: true,
+    });
+  } catch {
+    // Fallback when long-lived dev server has pre-migration PrismaClient cached in globalThis
+    await prisma.erpStatusRule.createMany({
+      data: missing.map(({ metaQualify: _m, projectQualify: _p, isJunk: _j, ...rest }) => rest),
+      skipDuplicates: true,
+    });
+  }
+}
+
+export type ErpStatusRuleWithFlags = {
+  id: string;
+  erpStatus: string;
+  crmStage: LeadStatus;
+  metaQualify: boolean;
+  projectQualify: boolean;
+  isJunk: boolean;
+  sendToCapi: boolean;
+  capiEventName: string;
+  description: string | null;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+/**
+ * Loads ERP status rules including the boolean flags even if a dev server's
+ * globalThis PrismaClient was cached before the 3 new columns were generated.
+ */
+export async function listErpStatusRulesWithFlags(): Promise<ErpStatusRuleWithFlags[]> {
+  const rules = await prisma.erpStatusRule.findMany({
+    orderBy: [{ sendToCapi: "desc" }, { erpStatus: "asc" }],
   });
+
+  const needsRawFlags = rules.some(
+    (r) => typeof (r as unknown as Record<string, unknown>).metaQualify !== "boolean"
+  );
+  if (!needsRawFlags) {
+    return rules as unknown as ErpStatusRuleWithFlags[];
+  }
+
+  const rawRows = await prisma.$queryRaw<
+    Array<{ id: string; metaQualify: boolean; projectQualify: boolean; isJunk: boolean }>
+  >`SELECT "id", "metaQualify", "projectQualify", "isJunk" FROM "erp_status_rules"`;
+
+  const flagMap = new Map(rawRows.map((row) => [row.id, row]));
+  return rules.map((r) => {
+    const flags = flagMap.get(r.id);
+    return {
+      ...(r as unknown as ErpStatusRuleWithFlags),
+      metaQualify: Boolean(flags?.metaQualify),
+      projectQualify: Boolean(flags?.projectQualify),
+      isJunk: Boolean(flags?.isJunk),
+    };
+  });
+}
+
+/**
+ * Persists an ERP status rule via Prisma and falls back to parameterized SQL
+ * when dev HMR holds a stale PrismaClient schema in memory.
+ */
+export async function saveErpStatusRuleSafe(input: {
+  id?: string;
+  erpStatus: string;
+  crmStage: LeadStatus;
+  metaQualify: boolean;
+  projectQualify: boolean;
+  isJunk: boolean;
+  sendToCapi: boolean;
+  capiEventName: string;
+  description: string | null;
+  isActive: boolean;
+}): Promise<ErpStatusRuleWithFlags> {
+  const payload = {
+    erpStatus: input.erpStatus,
+    crmStage: input.crmStage,
+    metaQualify: input.metaQualify,
+    projectQualify: input.projectQualify,
+    isJunk: input.isJunk,
+    sendToCapi: input.sendToCapi,
+    capiEventName: input.capiEventName,
+    description: input.description,
+    isActive: input.isActive,
+  };
+
+  try {
+    const saved = input.id
+      ? await prisma.erpStatusRule.update({
+          where: { id: input.id },
+          data: payload,
+        })
+      : await prisma.erpStatusRule.upsert({
+          where: { erpStatus: input.erpStatus },
+          update: payload,
+          create: payload,
+        });
+    return {
+      ...(saved as unknown as ErpStatusRuleWithFlags),
+      metaQualify: Boolean((saved as unknown as Record<string, unknown>).metaQualify ?? input.metaQualify),
+      projectQualify: Boolean((saved as unknown as Record<string, unknown>).projectQualify ?? input.projectQualify),
+      isJunk: Boolean((saved as unknown as Record<string, unknown>).isJunk ?? input.isJunk),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isStaleDmmf =
+      msg.includes("metaQualify") ||
+      msg.includes("projectQualify") ||
+      msg.includes("isJunk") ||
+      msg.includes("Unknown argument");
+    if (!isStaleDmmf) throw err;
+
+    if (input.id) {
+      const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
+        UPDATE "erp_status_rules"
+        SET
+          "erpStatus" = ${input.erpStatus},
+          "crmStage" = ${input.crmStage}::"LeadStatus",
+          "metaQualify" = ${input.metaQualify},
+          "projectQualify" = ${input.projectQualify},
+          "isJunk" = ${input.isJunk},
+          "sendToCapi" = ${input.sendToCapi},
+          "capiEventName" = ${input.capiEventName},
+          "description" = ${input.description},
+          "isActive" = ${input.isActive},
+          "updatedAt" = NOW()
+        WHERE "id" = ${input.id}
+        RETURNING "id", "erpStatus", "crmStage", "metaQualify", "projectQualify", "isJunk", "sendToCapi", "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+      `;
+      if (rows[0]) return rows[0];
+      throw new Error(`Rule id ${input.id} not found`);
+    }
+
+    const newId = `c${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
+      INSERT INTO "erp_status_rules" (
+        "id", "erpStatus", "crmStage", "metaQualify", "projectQualify", "isJunk",
+        "sendToCapi", "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+      )
+      VALUES (
+        ${newId}, ${input.erpStatus}, ${input.crmStage}::"LeadStatus",
+        ${input.metaQualify}, ${input.projectQualify}, ${input.isJunk},
+        ${input.sendToCapi}, ${input.capiEventName}, ${input.description}, ${input.isActive},
+        NOW(), NOW()
+      )
+      ON CONFLICT ("erpStatus") DO UPDATE SET
+        "crmStage" = EXCLUDED."crmStage",
+        "metaQualify" = EXCLUDED."metaQualify",
+        "projectQualify" = EXCLUDED."projectQualify",
+        "isJunk" = EXCLUDED."isJunk",
+        "sendToCapi" = EXCLUDED."sendToCapi",
+        "capiEventName" = EXCLUDED."capiEventName",
+        "description" = EXCLUDED."description",
+        "isActive" = EXCLUDED."isActive",
+        "updatedAt" = NOW()
+      RETURNING "id", "erpStatus", "crmStage", "metaQualify", "projectQualify", "isJunk", "sendToCapi", "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+    `;
+    if (rows[0]) return rows[0];
+    throw new Error(`Failed to upsert ERP status rule "${input.erpStatus}"`);
+  }
 }
 
 function normalizeProjectToken(input?: string | null): string {
@@ -519,6 +740,89 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
   };
 }
 
+/**
+ * Direct ERP `status` values allowed to qualify/convert a lead without needing
+ * a qualifying `analysis_parameter` (sales reps put RNR leads in "Interested").
+ */
+const DIRECT_MILESTONE_STATUSES = new Set([
+  "send to enquiry",
+  "send to inquiry",
+  "send to inquriy",
+  "booked",
+  "converted",
+  "won",
+  "site visit scheduled",
+  "site schedule visit",
+  "site visit pending",
+  "site visit done",
+  "site visited",
+]);
+
+const HARD_BOOKING_STATUSES = new Set(["booked", "converted", "won"]);
+
+function isDirectMilestoneStatus(erpStatus?: string | null): boolean {
+  const key = (erpStatus ?? "").trim().toLowerCase();
+  return DIRECT_MILESTONE_STATUSES.has(key);
+}
+
+function isHardBookingStatus(erpStatus?: string | null): boolean {
+  const key = (erpStatus ?? "").trim().toLowerCase();
+  return HARD_BOOKING_STATUSES.has(key);
+}
+
+/**
+ * Resolves the winning ERP rule with Analysis Parameter priority:
+ * 1. Explicit Booked / Converted / Won conversion wins
+ * 2. Active Analysis Parameter (Disqualified/RNR/Junk or Meta/Project Qualified) decides
+ * 3. Direct Status only qualifies for concrete milestones (Send to Enquiry, Booked, Site Visit Scheduled/Done/Visited)
+ * 4. Open statuses like "Interested" stay IN PROCESS (RAW) with CAPI OFF
+ */
+export function resolveWinningErpRule(
+  statusRule: ErpStatusRuleWithFlags | null,
+  paramRule: ErpStatusRuleWithFlags | null
+): ErpStatusRuleWithFlags | null {
+  if (statusRule?.isActive && isHardBookingStatus(statusRule.erpStatus)) {
+    return statusRule;
+  }
+  if (paramRule?.isActive && paramRule.crmStage === "CONVERTED") {
+    return paramRule;
+  }
+  if (
+    paramRule?.isActive &&
+    (paramRule.isJunk ||
+      paramRule.crmStage === "DISQUALIFIED" ||
+      paramRule.metaQualify ||
+      paramRule.projectQualify ||
+      paramRule.crmStage === "QUALIFIED")
+  ) {
+    return paramRule;
+  }
+  if (
+    statusRule?.isActive &&
+    isDirectMilestoneStatus(statusRule.erpStatus) &&
+    (statusRule.metaQualify ||
+      statusRule.projectQualify ||
+      statusRule.crmStage === "QUALIFIED" ||
+      statusRule.crmStage === "CONVERTED")
+  ) {
+    return statusRule;
+  }
+  if (
+    statusRule?.isActive &&
+    (statusRule.isJunk || statusRule.crmStage === "DISQUALIFIED")
+  ) {
+    return statusRule;
+  }
+
+  const fallback = paramRule ?? statusRule;
+  if (!fallback) return null;
+  return {
+    ...fallback,
+    crmStage: "RAW",
+    sendToCapi: false,
+  };
+}
+
 export async function processIncomingErpStatus(input: IncomingErpReturnPayload) {
   await ensureDefaultErpStatusRules();
 
@@ -527,21 +831,26 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
   const match = await matchLeadForErpReturn(input);
 
   // Lookup or auto-discover rules for both incoming status and analysis_parameter (CAPI OFF by default)
-  const existingRules = await prisma.erpStatusRule.findMany();
-  const findOrCreateRule = async (label: string | null, kind: "Status" | "Analysis Parameter") => {
+  const existingRules = await listErpStatusRulesWithFlags();
+  const findOrCreateRule = async (
+    label: string | null,
+    kind: "Status" | "Analysis Parameter"
+  ): Promise<ErpStatusRuleWithFlags | null> => {
     if (!label) return null;
     const found = existingRules.find(
       (r) => r.erpStatus.trim().toLowerCase() === label.toLowerCase()
     );
     if (found) return found;
-    const created = await prisma.erpStatusRule.create({
-      data: {
-        erpStatus: label,
-        crmStage: "RAW",
-        sendToCapi: false,
-        capiEventName: "QualifiedLead",
-        description: `Auto-discovered ${kind} from ERP webhook (configure stage & CAPI rule)`,
-      },
+    const created = await saveErpStatusRuleSafe({
+      erpStatus: label,
+      crmStage: "RAW",
+      metaQualify: false,
+      projectQualify: false,
+      isJunk: false,
+      sendToCapi: false,
+      capiEventName: "QualifiedLead",
+      description: `Auto-discovered ${kind} from ERP webhook (configure stage & CAPI rule)`,
+      isActive: true,
     });
     existingRules.push(created);
     return created;
@@ -549,18 +858,7 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
 
   const statusRule = await findOrCreateRule(cleanedStatus, "Status");
   const paramRule = await findOrCreateRule(cleanedParam, "Analysis Parameter");
-
-  // Precedence: CONVERTED > DISQUALIFIED > QUALIFIED (Analysis Parameter) > QUALIFIED (Direct Status) > RAW
-  const activeCandidates = [paramRule, statusRule].filter(
-    (r): r is NonNullable<typeof r> => Boolean(r && r.isActive)
-  );
-  const winningRule =
-    activeCandidates.find((r) => r.crmStage === "CONVERTED") ??
-    activeCandidates.find((r) => r.crmStage === "DISQUALIFIED") ??
-    (paramRule?.isActive && paramRule.crmStage === "QUALIFIED" ? paramRule : undefined) ??
-    (statusRule?.isActive && statusRule.crmStage === "QUALIFIED" ? statusRule : undefined) ??
-    paramRule ??
-    statusRule;
+  const winningRule = resolveWinningErpRule(statusRule, paramRule);
 
   const capiAutoPaused = await isCapiAutoPushPaused();
 

@@ -484,7 +484,7 @@ export default function OverviewPage() {
             <div className="space-y-4">
               {[
                 {
-                  label: "Raw / awaiting qualification",
+                  label: "In Process / awaiting qualification",
                   count: funnel?.raw ?? 0,
                   barColor: "bg-[#666A6E]",
                   pillClass: "bg-[#F9F8F6] text-[#666A6E]",

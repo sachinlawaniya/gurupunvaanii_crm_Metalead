@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { ensureDefaultErpStatusRules } from "@/lib/erp-return";
+import {
+  deriveCrmStageFromFlags,
+  ensureDefaultErpStatusRules,
+  listErpStatusRulesWithFlags,
+  saveErpStatusRuleSafe,
+} from "@/lib/erp-return";
 
 const ruleSchema = z.object({
   id: z.string().optional(),
   erpStatus: z.string().min(1).max(120),
   crmStage: z.enum(["RAW", "QUALIFIED", "CONVERTED", "DISQUALIFIED"]),
+  metaQualify: z.boolean().default(false),
+  projectQualify: z.boolean().default(false),
+  isJunk: z.boolean().default(false),
   sendToCapi: z.boolean(),
   capiEventName: z.string().min(1).max(80).default("QualifiedLead"),
   description: z.string().max(300).optional().nullable(),
@@ -15,9 +23,7 @@ const ruleSchema = z.object({
 
 export async function GET() {
   await ensureDefaultErpStatusRules();
-  const rules = await prisma.erpStatusRule.findMany({
-    orderBy: [{ sendToCapi: "desc" }, { erpStatus: "asc" }],
-  });
+  const rules = await listErpStatusRulesWithFlags();
   return NextResponse.json({ rules });
 }
 
@@ -30,39 +36,36 @@ export async function POST(request: NextRequest) {
 
   const data = parsed.data;
   const cleanedStatus = data.erpStatus.trim();
+  const resolvedStage = deriveCrmStageFromFlags({
+    metaQualify: data.metaQualify,
+    projectQualify: data.projectQualify,
+    isJunk: data.isJunk,
+    currentStage: data.crmStage,
+  });
+  const resolvedSendToCapi =
+    data.isJunk
+      ? false
+      : data.sendToCapi || data.metaQualify || data.projectQualify;
 
-  const rule = data.id
-    ? await prisma.erpStatusRule.update({
-        where: { id: data.id },
-        data: {
-          erpStatus: cleanedStatus,
-          crmStage: data.crmStage,
-          sendToCapi: data.sendToCapi,
-          capiEventName: data.capiEventName.trim(),
-          description: data.description?.trim() ?? null,
-          isActive: data.isActive,
-        },
-      })
-    : await prisma.erpStatusRule.upsert({
-        where: { erpStatus: cleanedStatus },
-        update: {
-          crmStage: data.crmStage,
-          sendToCapi: data.sendToCapi,
-          capiEventName: data.capiEventName.trim(),
-          description: data.description?.trim() ?? null,
-          isActive: data.isActive,
-        },
-        create: {
-          erpStatus: cleanedStatus,
-          crmStage: data.crmStage,
-          sendToCapi: data.sendToCapi,
-          capiEventName: data.capiEventName.trim(),
-          description: data.description?.trim() ?? null,
-          isActive: data.isActive,
-        },
-      });
+  try {
+    const rule = await saveErpStatusRuleSafe({
+      id: data.id,
+      erpStatus: cleanedStatus,
+      crmStage: resolvedStage,
+      metaQualify: data.isJunk ? false : data.metaQualify,
+      projectQualify: data.isJunk ? false : data.projectQualify,
+      isJunk: data.isJunk,
+      sendToCapi: resolvedSendToCapi,
+      capiEventName: data.capiEventName.trim(),
+      description: data.description?.trim() ?? null,
+      isActive: data.isActive,
+    });
 
-  return NextResponse.json({ ok: true, rule });
+    return NextResponse.json({ ok: true, rule });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to save ERP rule";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }
 
 export async function DELETE(request: NextRequest) {

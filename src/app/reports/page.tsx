@@ -408,7 +408,7 @@ export default function ReportsPage() {
           "Form Name",
           "ERP Source Name",
           "Total",
-          "Raw",
+          "In Process",
           "Qualified",
           "Disqualified",
           "Converted",
@@ -432,7 +432,7 @@ export default function ReportsPage() {
     } else if (activeTab === "funnel-tat") {
       downloadCsv(
         `report-funnel-tat-${stamp}.csv`,
-        ["Project Name", "Total", "Raw", "Qualified", "Disqualified", "Converted", "Revenue INR"],
+        ["Project Name", "Total", "In Process", "Qualified", "Disqualified", "Converted", "Revenue INR"],
         data.funnelTat.projectFunnel.map((r) => [
           r.projectName,
           r.total,
@@ -788,10 +788,10 @@ export default function ReportsPage() {
 
             <CircleChart
               title="2. Funnel Stage Breakdown"
-              subtitle="RAW vs Qualified vs Converted vs Disqualified"
+              subtitle="In Process vs Qualified vs Converted vs Disqualified"
               centerLabel="Pipeline"
               slices={[
-                { label: "RAW", value: data.funnelTat.raw, color: "#D97D16" },
+                { label: "IN PROCESS", value: data.funnelTat.raw, color: "#D97D16" },
                 { label: "QUALIFIED", value: data.funnelTat.qualified, color: "#D97D16" },
                 { label: "CONVERTED", value: data.funnelTat.converted, color: "#059669" },
                 { label: "DISQUALIFIED", value: data.funnelTat.disqualified, color: "#94A3B8" },
@@ -1012,7 +1012,7 @@ export default function ReportsPage() {
                       <th className="px-3 py-2.5">Campaign</th>
                       <th className="px-3 py-2.5">Form / ERP Source</th>
                       <th className="px-3 py-2.5 text-right">Total</th>
-                      <th className="px-3 py-2.5 text-right">Raw</th>
+                      <th className="px-3 py-2.5 text-right">In Process</th>
                       <th className="px-3 py-2.5 text-right">Qualified</th>
                       <th className="px-3 py-2.5 text-right">Disqualified</th>
                       <th className="px-3 py-2.5 text-right">Converted</th>
@@ -1078,7 +1078,7 @@ export default function ReportsPage() {
                     {data.funnelTat.total}
                   </div>
                   <div className="mt-1 text-xs text-[#666A6E]">
-                    Raw: {data.funnelTat.raw} | Disq: {data.funnelTat.disqualified}
+                    In Process: {data.funnelTat.raw} | Disq: {data.funnelTat.disqualified}
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
@@ -1122,7 +1122,7 @@ export default function ReportsPage() {
                       <tr>
                         <th className="px-3 py-2.5">Project Name</th>
                         <th className="px-3 py-2.5 text-right">Total</th>
-                        <th className="px-3 py-2.5 text-right">Raw</th>
+                        <th className="px-3 py-2.5 text-right">In Process</th>
                         <th className="px-3 py-2.5 text-right">Qualified</th>
                         <th className="px-3 py-2.5 text-right">Disqualified</th>
                         <th className="px-3 py-2.5 text-right">Converted</th>

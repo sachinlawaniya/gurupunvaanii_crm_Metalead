@@ -255,15 +255,18 @@ model MetaRateLimitLog {
 }
 
 model ErpStatusRule {
-  id            String     @id @default(cuid())
-  erpStatus     String     @unique
-  crmStage      LeadStatus @default(RAW)
-  sendToCapi    Boolean    @default(false)
-  capiEventName String     @default("QualifiedLead")
-  description   String?
-  isActive      Boolean    @default(true)
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
+  id             String     @id @default(cuid())
+  erpStatus      String     @unique
+  crmStage       LeadStatus @default(RAW)
+  metaQualify    Boolean    @default(false)
+  projectQualify Boolean    @default(false)
+  isJunk         Boolean    @default(false)
+  sendToCapi     Boolean    @default(false)
+  capiEventName  String     @default("QualifiedLead")
+  description    String?
+  isActive       Boolean    @default(true)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
 
   @@index([isActive, sendToCapi])
   @@map("erp_status_rules")
