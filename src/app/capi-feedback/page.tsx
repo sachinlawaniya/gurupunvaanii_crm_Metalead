@@ -169,6 +169,8 @@ export default function CapiFeedbackDashboardPage() {
   const [ruleDrafts, setRuleDrafts] = useState<Record<string, ErpStatusRule>>({});
   const [savingRuleId, setSavingRuleId] = useState<string | null>(null);
   const [savingAllRules, setSavingAllRules] = useState(false);
+  const [confirmDeleteRule, setConfirmDeleteRule] = useState<ErpStatusRule | null>(null);
+  const [deletingRule, setDeletingRule] = useState(false);
   const [newRuleStatus, setNewRuleStatus] = useState("");
   const [newRuleStage, setNewRuleStage] = useState<LeadStatusValue>("QUALIFIED");
   const [newRuleMetaQualify, setNewRuleMetaQualify] = useState(true);
@@ -565,10 +567,42 @@ export default function CapiFeedbackDashboardPage() {
     }
   };
 
-  const handleDeleteRule = async (rule: ErpStatusRule) => {
-    await fetch(`/api/capi-rules?id=${encodeURIComponent(rule.id)}`, { method: "DELETE" });
-    showToast(`Deleted rule "${rule.erpStatus}".`);
-    await loadDashboard();
+  const handleConfirmDeleteRule = async () => {
+    if (!confirmDeleteRule || deletingRule) return;
+    setDeletingRule(true);
+    const target = confirmDeleteRule;
+    try {
+      const res = await fetch(`/api/capi-rules?id=${encodeURIComponent(target.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(json.error ?? `Failed to delete rule (${res.status})`);
+      }
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextRules = prev.rules.filter((r) => r.id !== target.id);
+        return {
+          ...prev,
+          rules: nextRules,
+          summary: {
+            ...prev.summary,
+            activeCapiRulesCount: nextRules.filter((r) => r.isActive && r.sendToCapi).length,
+          },
+        };
+      });
+      setRuleDrafts((prev) => {
+        const next = { ...prev };
+        delete next[target.id];
+        return next;
+      });
+      setConfirmDeleteRule(null);
+      showToast(`Deleted rule "${target.erpStatus}".`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to delete rule", "err");
+    } finally {
+      setDeletingRule(false);
+    }
   };
 
   const handleRunSimulator = async (e: React.FormEvent) => {
@@ -1463,7 +1497,7 @@ export default function CapiFeedbackDashboardPage() {
                                 <button
                                   type="button"
                                   title="Delete rule"
-                                  onClick={() => void handleDeleteRule(rule)}
+                                  onClick={() => setConfirmDeleteRule(rule)}
                                   className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] p-1.5 text-[#E11D48] hover:bg-[#FFE4E6]"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -1861,6 +1895,67 @@ Keyed URL    : ${webhookUrl}?key=<ERP_RETURN_WEBHOOK_SECRET>`}
             </SectionCard>
           )}
         </>
+      )}
+
+      {/* Delete Rule Confirmation Modal */}
+      {confirmDeleteRule && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-rule-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#2E3133]/40 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E5E0D5] bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3
+                  id="delete-rule-modal-title"
+                  className="text-base font-bold text-[#2E3133]"
+                >
+                  Delete ERP Status Rule?
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#666A6E]">
+                  Are you sure you want to delete{" "}
+                  <strong className="text-[#2E3133]">
+                    &ldquo;{confirmDeleteRule.erpStatus}&rdquo;
+                  </strong>{" "}
+                  (Stage:{" "}
+                  <span className="font-semibold text-[#2E3133]">
+                    {formatLeadStatusLabel(confirmDeleteRule.crmStage)}
+                  </span>
+                  {confirmDeleteRule.sendToCapi ? " • Meta CAPI ON" : " • Meta CAPI OFF"})?
+                </p>
+                <p className="mt-2 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-[11px] text-[#7A4409]">
+                  Agar future me StrategicERP se yahi status dubara aayega, toh wo auto-discover
+                  hokar IN PROCESS (CAPI OFF) se add ho jayega.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletingRule}
+                onClick={() => setConfirmDeleteRule(null)}
+                className="rounded-lg border border-[#E5E0D5] bg-white px-4 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#FAF8F3] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingRule}
+                onClick={() => void handleConfirmDeleteRule()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white hover:bg-[#BE123C] disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingRule ? "Deleting..." : "Yes, Delete Rule"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

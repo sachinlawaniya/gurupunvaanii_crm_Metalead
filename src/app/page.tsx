@@ -136,11 +136,29 @@ export default function OverviewPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [syncingMeta, setSyncingMeta] = useState(false);
   const [datePreset, setDatePreset] = useState<DatePreset>("ALL");
+  const [platformFilter, setPlatformFilter] = useState<string>("");
   const [metaConnected, setMetaConnected] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
   const [staleTimestamp, setStaleTimestamp] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlPlat = params.get("platform");
+      const saved = urlPlat ?? window.localStorage.getItem("leadflow:platform") ?? "";
+      if (saved) setPlatformFilter(saved);
+    } catch {
+      // Ignore storage errors
+    }
+    const onPlatformChange = (ev: Event) => {
+      const custom = ev as CustomEvent<{ platform?: string }>;
+      setPlatformFilter(custom.detail?.platform ?? "");
+    };
+    window.addEventListener("leadflow:platform", onPlatformChange);
+    return () => window.removeEventListener("leadflow:platform", onPlatformChange);
+  }, []);
 
   useEffect(() => {
     fetch("/api/meta/health")
@@ -187,6 +205,9 @@ export default function OverviewPage() {
           yesterdayStart: yesterdayStart.toISOString(),
           yesterdayEnd: yesterdayEnd.toISOString(),
         });
+        if (platformFilter) {
+          params.set("platform", platformFilter);
+        }
         if (range.startDate) {
           params.set("startDate", new Date(`${range.startDate}T00:00:00`).toISOString());
         }
@@ -218,13 +239,13 @@ export default function OverviewPage() {
         setRefreshing(false);
       }
     },
-    [datePreset, data]
+    [datePreset, platformFilter, data]
   );
 
   useEffect(() => {
     void loadOverview(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [datePreset]);
+  }, [datePreset, platformFilter]);
 
   useEffect(() => {
     const timer = setInterval(() => {

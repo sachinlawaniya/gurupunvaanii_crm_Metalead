@@ -139,7 +139,7 @@ export function SectionCard({
 }) {
   return (
     <section
-      className={`rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-[0_1px_2px_rgba(46,49,51,0.04)] ${className}`}
+      className={`min-w-0 rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-[0_1px_2px_rgba(46,49,51,0.04)] ${className}`}
     >
       {(title || right) && (
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">

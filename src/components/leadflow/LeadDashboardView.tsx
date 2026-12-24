@@ -36,13 +36,19 @@ interface LeadRecord {
   formId: string | null;
   campaignId: string | null;
   campaignName: string | null;
+  mappedProjectName?: string | null;
+  mappedFormName?: string | null;
   adName: string | null;
   name: string | null;
   email: string | null;
   phone: string | null;
   phone10Digit: string | null;
   city: string | null;
+  recordOrigin?: "META_CRM" | "WEBSITE_MYSQL";
   platform?: string | null;
+  platformLabel?: string | null;
+  pageUrl?: string | null;
+  otpStatus?: string | null;
   source: string;
   customFields: Record<string, string> | null;
   rawFieldData: Array<{ name: string; values: string[] }>;
@@ -81,11 +87,38 @@ interface LeadsApiResponse {
     total: number;
     totalPages: number;
   };
+  platformBreakdown?: Array<{
+    platform: string;
+    label: string;
+    total: number;
+  }>;
+  projectBreakdown?: Array<{
+    projectName: string;
+    total: number;
+  }>;
   campaignBreakdown: Array<{
     campaignId: string;
     campaignName: string;
+    projectName?: string;
     total: number;
   }>;
+  formBreakdown?: Array<{
+    formId: string;
+    formName: string;
+    campaignId: string;
+    campaignName: string;
+    projectName: string;
+    total: number;
+  }>;
+  websiteWarning?: string | null;
+}
+
+function getPlatformPillClass(platform?: string | null): string {
+  const p = (platform ?? "").toUpperCase();
+  if (p === "SEO") return "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]";
+  if (p === "GOOGLE_ADS") return "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]";
+  if (p === "META_WEBSITE") return "border-indigo-200 bg-indigo-50 text-indigo-700";
+  return "border-sky-200 bg-sky-50 text-sky-700";
 }
 
 export function LeadDashboardView() {
@@ -93,8 +126,11 @@ export function LeadDashboardView() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
+  const [platformFilter, setPlatformFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
   const [campaignFilter, setCampaignFilter] = useState("");
+  const [formFilter, setFormFilter] = useState("");
   const [erpFilter, setErpFilter] = useState("");
   const [capiFilter, setCapiFilter] = useState("");
   const [datePreset, setDatePreset] = useState<
@@ -108,16 +144,59 @@ export function LeadDashboardView() {
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const q = params.get("search");
-    const cid = params.get("campaignId");
-    const erp = params.get("erpSyncStatus");
-    const capi = params.get("capiSyncStatus");
-    if (q) setSearch(q);
-    if (cid) setCampaignFilter(cid);
-    if (erp) setErpFilter(erp);
-    if (capi) setCapiFilter(capi);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const q = params.get("search");
+      const plat = params.get("platform");
+      const proj = params.get("projectName");
+      const cid = params.get("campaignId");
+      const fid = params.get("formId");
+      const erp = params.get("erpSyncStatus");
+      const capi = params.get("capiSyncStatus");
+      if (q) setSearch(q);
+      if (plat !== null) {
+        setPlatformFilter(plat);
+        window.localStorage.setItem("leadflow:platform", plat);
+      } else {
+        const savedPlat = window.localStorage.getItem("leadflow:platform") ?? "";
+        if (savedPlat) setPlatformFilter(savedPlat);
+      }
+      if (proj) setProjectFilter(proj);
+      if (cid) setCampaignFilter(cid);
+      if (fid) setFormFilter(fid);
+      if (erp) setErpFilter(erp);
+      if (capi) setCapiFilter(capi);
+    } catch {
+      // Ignore storage errors
+    }
+
+    const onPlatformChange = (ev: Event) => {
+      const custom = ev as CustomEvent<{ platform?: string }>;
+      setPage(1);
+      setPlatformFilter(custom.detail?.platform ?? "");
+      setProjectFilter("");
+      setCampaignFilter("");
+      setFormFilter("");
+    };
+    window.addEventListener("leadflow:platform", onPlatformChange);
+    return () => window.removeEventListener("leadflow:platform", onPlatformChange);
   }, []);
+
+  const updatePlatformChoice = (nextPlat: string) => {
+    setPage(1);
+    setPlatformFilter(nextPlat);
+    setProjectFilter("");
+    setCampaignFilter("");
+    setFormFilter("");
+    try {
+      window.localStorage.setItem("leadflow:platform", nextPlat);
+    } catch {
+      // Ignore storage errors
+    }
+    window.dispatchEvent(
+      new CustomEvent("leadflow:platform", { detail: { platform: nextPlat } })
+    );
+  };
 
   const showToast = (text: string, type: "ok" | "err" = "ok") => {
     setToast({ text, type });
@@ -170,8 +249,11 @@ export function LeadDashboardView() {
         limit: "20",
       });
       if (search) params.set("search", search);
+      if (platformFilter) params.set("platform", platformFilter);
       if (statusFilter) params.set("status", statusFilter);
+      if (projectFilter) params.set("projectName", projectFilter);
       if (campaignFilter) params.set("campaignId", campaignFilter);
+      if (formFilter) params.set("formId", formFilter);
       if (startDate) params.set("startDate", new Date(`${startDate}T00:00:00`).toISOString());
       if (endDate) params.set("endDate", new Date(`${endDate}T23:59:59.999`).toISOString());
       if (erpFilter) params.set("erpSyncStatus", erpFilter);
@@ -186,7 +268,19 @@ export function LeadDashboardView() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [page, search, statusFilter, campaignFilter, startDate, endDate, erpFilter, capiFilter]);
+  }, [
+    page,
+    search,
+    platformFilter,
+    statusFilter,
+    projectFilter,
+    campaignFilter,
+    formFilter,
+    startDate,
+    endDate,
+    erpFilter,
+    capiFilter,
+  ]);
 
   useEffect(() => {
     void loadLeads();
@@ -279,10 +373,35 @@ export function LeadDashboardView() {
     }
   };
 
+  const filteredCampaignOptions = (data?.campaignBreakdown ?? []).filter(
+    (c) => !projectFilter || c.projectName === projectFilter
+  );
+
+  const filteredFormOptions = (() => {
+    const rawForms = (data?.formBreakdown ?? []).filter((f) => {
+      if (campaignFilter && f.campaignId !== campaignFilter) return false;
+      if (projectFilter && f.projectName !== projectFilter) return false;
+      return true;
+    });
+    const deduped = new Map<string, { formId: string; formName: string; total: number }>();
+    for (const f of rawForms) {
+      const prev = deduped.get(f.formId);
+      if (prev) {
+        prev.total += f.total;
+      } else {
+        deduped.set(f.formId, { formId: f.formId, formName: f.formName, total: f.total });
+      }
+    }
+    return Array.from(deduped.values()).sort((a, b) => b.total - a.total);
+  })();
+
   const resetAllFilters = () => {
     setSearch("");
+    updatePlatformChoice("");
     setStatusFilter("");
+    setProjectFilter("");
     setCampaignFilter("");
+    setFormFilter("");
     setErpFilter("");
     setCapiFilter("");
     applyDatePreset("ALL");
@@ -317,7 +436,53 @@ export function LeadDashboardView() {
         </div>
       )}
 
+      {data?.websiteWarning && (
+        <div className="rounded-xl border border-[#F0CFA3] bg-[#FFF5E8] px-4 py-2.5 text-xs font-medium text-[#7A4409]">
+          Website MySQL note: {data.websiteWarning} (showing Meta CRM leads cleanly).
+        </div>
+      )}
+
       <SectionCard>
+        {/* Prominent Platform Switcher Toggle Bar */}
+        <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-[#E5E0D5] pb-3">
+          <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-[#666A6E]">
+            Platform:
+          </span>
+          {[
+            {
+              platform: "",
+              label: "All Platforms",
+              total: (data?.platformBreakdown ?? []).reduce((acc, p) => acc + p.total, 0),
+            },
+            ...(data?.platformBreakdown ?? []),
+          ].map((pl) => {
+            const active = platformFilter === pl.platform;
+            return (
+              <button
+                key={pl.platform || "ALL"}
+                type="button"
+                onClick={() => updatePlatformChoice(pl.platform)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C] shadow-xs"
+                    : "border-[#E5E0D5] bg-white text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+                }`}
+              >
+                <span>{pl.label}</span>
+                {pl.total > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      active ? "bg-[#D97D16] text-white" : "bg-[#F4EFE4] text-[#666A6E]"
+                    }`}
+                  >
+                    {pl.total}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="mb-4 flex flex-wrap items-center gap-2.5">
           <div className="relative min-w-[230px] flex-1">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#666A6E]" />
@@ -334,18 +499,79 @@ export function LeadDashboardView() {
           </div>
 
           <select
+            aria-label="Filter by platform"
+            value={platformFilter}
+            onChange={(e) => updatePlatformChoice(e.target.value)}
+            className="rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-xs font-bold text-[#7A4409]"
+          >
+            <option value="">All Platforms</option>
+            {(data?.platformBreakdown ?? []).map((pl) => (
+              <option key={pl.platform} value={pl.platform}>
+                {pl.label} ({pl.total})
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by project"
+            value={projectFilter}
+            onChange={(e) => {
+              const nextProj = e.target.value;
+              setPage(1);
+              setProjectFilter(nextProj);
+              setCampaignFilter("");
+              setFormFilter("");
+            }}
+            className="max-w-[200px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+          >
+            <option value="">All Projects</option>
+            {(data?.projectBreakdown ?? []).map((p) => (
+              <option key={p.projectName} value={p.projectName}>
+                {p.projectName} ({p.total})
+              </option>
+            ))}
+          </select>
+
+          <select
             aria-label="Filter by campaign"
             value={campaignFilter}
             onChange={(e) => {
+              const nextCamp = e.target.value;
               setPage(1);
-              setCampaignFilter(e.target.value);
+              setCampaignFilter(nextCamp);
+              setFormFilter("");
             }}
-            className="max-w-[210px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+            className="max-w-[215px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
           >
-            <option value="">All Campaigns</option>
-            {(data?.campaignBreakdown ?? []).map((c) => (
+            <option value="">
+              {projectFilter ? `Campaigns in Project (${filteredCampaignOptions.length})` : "All Campaigns"}
+            </option>
+            {filteredCampaignOptions.map((c) => (
               <option key={c.campaignId} value={c.campaignId}>
                 {c.campaignName} ({c.total})
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by form"
+            value={formFilter}
+            onChange={(e) => {
+              setPage(1);
+              setFormFilter(e.target.value);
+            }}
+            className="max-w-[225px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+          >
+            <option value="">
+              {campaignFilter
+                ? `Forms in Campaign (${filteredFormOptions.length})`
+                : projectFilter
+                  ? `Forms in Project (${filteredFormOptions.length})`
+                  : "All Forms"}
+            </option>
+            {filteredFormOptions.map((f) => (
+              <option key={f.formId} value={f.formId}>
+                {f.formName} ({f.total})
               </option>
             ))}
           </select>
@@ -518,11 +744,25 @@ export function LeadDashboardView() {
                       <div className="text-[#666A6E]">{lead.email ?? "—"}</div>
                     </td>
                     <td className="px-3 py-3 text-xs text-[#2E3133]">
-                      <div className="max-w-[190px] truncate font-medium">
-                        {lead.campaignName ?? lead.formId ?? "—"}
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlatformPillClass(
+                            lead.platform
+                          )}`}
+                        >
+                          {lead.platformLabel ??
+                            (lead.platform ? lead.platform.toUpperCase() : "META")}
+                        </span>
+                        <div className="max-w-[180px] truncate font-semibold text-[#2E3133]">
+                          {lead.campaignName ?? lead.formId ?? "—"}
+                        </div>
                       </div>
+                      {(lead.mappedProjectName || lead.mappedFormName) && (
+                        <div className="mt-0.5 max-w-[240px] truncate text-[11px] font-medium text-[#B8660C]">
+                          {[lead.mappedProjectName, lead.mappedFormName].filter(Boolean).join(" • ")}
+                        </div>
+                      )}
                       <div className="text-[#666A6E]">
-                        {lead.platform ? `${lead.platform.toUpperCase()} • ` : ""}
                         {lead.city ?? lead.source}
                       </div>
                     </td>
@@ -549,43 +789,53 @@ export function LeadDashboardView() {
                       />
                     </td>
                     <td className="px-3 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {lead.status === "RAW" && (
-                          <button
-                            type="button"
-                            disabled={busyId === lead.id}
-                            onClick={() => void handleUpdateStatus(lead.id, "QUALIFIED")}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#D97D16] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
-                          >
-                            <Sparkles className="h-3 w-3" />
-                            Qualify
-                          </button>
-                        )}
-                        {lead.status === "QUALIFIED" && (
-                          <button
-                            type="button"
-                            disabled={busyId === lead.id}
-                            onClick={() => void handleUpdateStatus(lead.id, "CONVERTED")}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#059669] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
-                          >
-                            Convert
-                          </button>
-                        )}
-                        {(lead.erpSyncStatus === "FAILED" ||
-                          lead.capiSyncStatus === "FAILED" ||
-                          lead.erpInDlq ||
-                          lead.capiInDlq) && (
+                      {lead.recordOrigin === "WEBSITE_MYSQL" ? (
+                        <button
+                          type="button"
+                          onClick={() => void openLeadDetail(lead.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1 text-xs font-semibold text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+                        >
+                          View Details
+                        </button>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5">
+                          {lead.status === "RAW" && (
                             <button
                               type="button"
                               disabled={busyId === lead.id}
-                              onClick={() => void handleResync(lead, false)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:opacity-50"
+                              onClick={() => void handleUpdateStatus(lead.id, "QUALIFIED")}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#D97D16] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
                             >
-                              <RefreshCw className="h-3 w-3" />
-                              Retry
+                              <Sparkles className="h-3 w-3" />
+                              Qualify
                             </button>
                           )}
-                      </div>
+                          {lead.status === "QUALIFIED" && (
+                            <button
+                              type="button"
+                              disabled={busyId === lead.id}
+                              onClick={() => void handleUpdateStatus(lead.id, "CONVERTED")}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#059669] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
+                            >
+                              Convert
+                            </button>
+                          )}
+                          {(lead.erpSyncStatus === "FAILED" ||
+                            lead.capiSyncStatus === "FAILED" ||
+                            lead.erpInDlq ||
+                            lead.capiInDlq) && (
+                              <button
+                                type="button"
+                                disabled={busyId === lead.id}
+                                onClick={() => void handleResync(lead, false)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:opacity-50"
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                                Retry
+                              </button>
+                            )}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -652,47 +902,65 @@ export function LeadDashboardView() {
             </div>
 
             <div className="mt-5 space-y-5 text-sm">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={busyId === selectedLead.id}
-                  onClick={() => void handleUpdateStatus(selectedLead.id, "QUALIFIED")}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Mark Qualified
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === selectedLead.id}
-                  onClick={() => void handleUpdateStatus(selectedLead.id, "CONVERTED")}
-                  className="rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
-                >
-                  Mark Converted
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === selectedLead.id}
-                  onClick={() => void handleUpdateStatus(selectedLead.id, "DISQUALIFIED")}
-                  className="rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
-                >
-                  Disqualify
-                </button>
-                {(selectedLead.erpSyncStatus !== "SYNCED" ||
-                  selectedLead.capiSyncStatus === "FAILED" ||
-                  selectedLead.erpInDlq ||
-                  selectedLead.capiInDlq) && (
-                    <button
-                      type="button"
-                      disabled={busyId === selectedLead.id}
-                      onClick={() => void handleResync(selectedLead, false)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3.5 py-2 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:opacity-50"
+              {selectedLead.recordOrigin === "WEBSITE_MYSQL" ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E0D5] bg-white px-4 py-3 text-xs text-[#666A6E]">
+                  <span>
+                    Read-only Website MySQL lead (<strong className="text-[#2E3133]">{selectedLead.platformLabel ?? selectedLead.platform}</strong>) — existing PHP table untouched.
+                  </span>
+                  {selectedLead.pageUrl && /^https?:\/\//i.test(selectedLead.pageUrl) && (
+                    <a
+                      href={selectedLead.pageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#D97D16] hover:underline"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Retry Failed Sync
-                    </button>
+                      Open Landing Page ↗
+                    </a>
                   )}
-              </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === selectedLead.id}
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "QUALIFIED")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Mark Qualified
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === selectedLead.id}
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "CONVERTED")}
+                    className="rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
+                  >
+                    Mark Converted
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === selectedLead.id}
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "DISQUALIFIED")}
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
+                  >
+                    Disqualify
+                  </button>
+                  {(selectedLead.erpSyncStatus !== "SYNCED" ||
+                    selectedLead.capiSyncStatus === "FAILED" ||
+                    selectedLead.erpInDlq ||
+                    selectedLead.capiInDlq) && (
+                      <button
+                        type="button"
+                        disabled={busyId === selectedLead.id}
+                        onClick={() => void handleResync(selectedLead, false)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3.5 py-2 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Retry Failed Sync
+                      </button>
+                    )}
+                </div>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 space-y-2 text-xs text-[#2E3133]">

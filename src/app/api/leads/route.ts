@@ -2,6 +2,29 @@ import { NextRequest, NextResponse } from "next/server";
 import { LeadStatus, Prisma, SyncStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getSessionConnectionId } from "@/lib/session";
+import {
+  fetchAllWebsiteLeadsSafe,
+  NormalizedWebsiteLead,
+  PlatformKey,
+} from "@/lib/website-mysql";
+
+function inferLeadProjectName(
+  mappedProject: string | null | undefined,
+  erpProjectName: string | null | undefined,
+  campaignName?: string | null,
+  formName?: string | null
+): string {
+  if (mappedProject?.trim()) return mappedProject.trim();
+  if (erpProjectName?.trim()) return erpProjectName.trim();
+  const hay = `${campaignName ?? ""} ${formName ?? ""}`.toUpperCase();
+  if (hay.includes("EKA")) return "Guru Punvaanii EKA";
+  if (hay.includes("EUREKA")) return "Guru Punvaanii Eureka";
+  if (hay.includes("ELEGANCE")) return "Guru Punvaanii Elegance";
+  if (hay.includes("ERNIKA")) return "Guru Punvaanii Ernika";
+  if (hay.includes("EXOTICA")) return "Guru Punvaanii Exotica";
+  if (hay.includes("ELANZA")) return "Guru Punvaanii Elanza";
+  return "Unmapped Project";
+}
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -9,8 +32,15 @@ export async function GET(request: NextRequest) {
   const status = searchParams.get("status") as LeadStatus | "" | null;
   const erpSyncStatus = searchParams.get("erpSyncStatus") as SyncStatus | "" | null;
   const capiSyncStatus = searchParams.get("capiSyncStatus") as SyncStatus | "" | null;
+  const projectName = searchParams.get("projectName")?.trim() ?? "";
   const formId = searchParams.get("formId")?.trim() ?? "";
   const campaignId = searchParams.get("campaignId")?.trim() ?? "";
+  const platformParam = (searchParams.get("platform")?.trim().toUpperCase() ?? "") as
+    | ""
+    | "ALL"
+    | PlatformKey;
+  const includeMetaLeads = !platformParam || platformParam === "ALL" || platformParam === "META_LEAD_ADS";
+  const includeWebsiteLeads = !platformParam || platformParam === "ALL" || platformParam !== "META_LEAD_ADS";
   const startDateRaw = searchParams.get("startDate")?.trim() ?? "";
   const endDateRaw = searchParams.get("endDate")?.trim() ?? "";
   const todayStartRaw = searchParams.get("todayStart")?.trim() ?? "";
@@ -60,7 +90,7 @@ export async function GET(request: NextRequest) {
   if (status) where.status = status;
   if (erpSyncStatus) where.erpSyncStatus = erpSyncStatus;
   if (capiSyncStatus) where.capiSyncStatus = capiSyncStatus;
-  if (formId) where.formId = formId;
+  if (formId) where.formId = formId === "unattributed" ? null : formId;
   if (campaignId) {
     where.campaignId = campaignId === "unattributed" ? null : campaignId;
   }
@@ -95,10 +125,6 @@ export async function GET(request: NextRequest) {
       ],
     });
   }
-  if (andFilters.length > 0) {
-    where.AND = andFilters;
-  }
-
   const scopeWhere: Prisma.LeadWhereInput = {};
   if (sessionConnectionId) scopeWhere.connectionId = sessionConnectionId;
   if (startDateRaw || endDateRaw) {
@@ -121,9 +147,61 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const [formMappings, hierarchyGroups, websiteFetch] = await Promise.all([
+    prisma.metaFormMapping.findMany({
+      select: { formId: true, formName: true, projectName: true },
+    }),
+    prisma.lead.groupBy({
+      by: ["formId", "campaignId", "campaignName", "erpProjectName"],
+      where: scopeWhere,
+      _count: { _all: true },
+    }),
+    fetchAllWebsiteLeadsSafe(),
+  ]);
+
+  const formInfoMap = new Map(
+    formMappings.map((m) => [
+      m.formId,
+      { formName: m.formName, projectName: m.projectName },
+    ])
+  );
+
+  if (projectName) {
+    const matchingPairs: Array<{ formId: string | null; campaignId: string | null }> = [];
+    for (const g of hierarchyGroups) {
+      const mapped = g.formId ? formInfoMap.get(g.formId) : undefined;
+      const resolvedProj = inferLeadProjectName(
+        mapped?.projectName,
+        g.erpProjectName,
+        g.campaignName,
+        mapped?.formName
+      );
+      if (resolvedProj === projectName) {
+        matchingPairs.push({ formId: g.formId ?? null, campaignId: g.campaignId ?? null });
+      }
+    }
+    if (matchingPairs.length > 0) {
+      andFilters.push({
+        OR: matchingPairs.map((pair) => ({
+          formId: pair.formId,
+          campaignId: pair.campaignId,
+        })),
+      });
+    } else {
+      andFilters.push({ id: "__no_matching_project__" });
+    }
+  }
+
+  if (andFilters.length > 0) {
+    where.AND = andFilters;
+  }
+
+  const metaQueryLimit = includeWebsiteLeads ? page * limit : limit;
+  const metaQuerySkip = includeWebsiteLeads ? 0 : (page - 1) * limit;
+
   const [
     leads,
-    totalFiltered,
+    totalMetaFiltered,
     statusCounts,
     erpCounts,
     capiCounts,
@@ -135,13 +213,15 @@ export async function GET(request: NextRequest) {
     lastErpRow,
     lastCapiRow,
   ] = await Promise.all([
-    prisma.lead.findMany({
-      where,
-      orderBy: [{ metaCreatedTime: "desc" }, { createdAt: "desc" }],
-      skip: (page - 1) * limit,
-      take: limit,
-    }),
-    prisma.lead.count({ where }),
+    includeMetaLeads
+      ? prisma.lead.findMany({
+          where,
+          orderBy: [{ metaCreatedTime: "desc" }, { createdAt: "desc" }],
+          skip: metaQuerySkip,
+          take: metaQueryLimit,
+        })
+      : Promise.resolve([]),
+    includeMetaLeads ? prisma.lead.count({ where }) : Promise.resolve(0),
     prisma.lead.groupBy({
       by: ["status"],
       where: scopeWhere,
@@ -205,8 +285,8 @@ export async function GET(request: NextRequest) {
 
   const funnel = {
     total: 0,
-    today: todayCount,
-    yesterday: yesterdayCount,
+    today: includeMetaLeads ? todayCount : 0,
+    yesterday: includeMetaLeads ? yesterdayCount : 0,
     raw: 0,
     qualified: 0,
     disqualified: 0,
@@ -218,13 +298,16 @@ export async function GET(request: NextRequest) {
     capiSynced: 0,
     capiFailed: 0,
     capiPending: 0,
-    dlqCount,
-    lastLeadCapturedAt: lastLeadRow?.createdAt.toISOString() ?? null,
-    lastErpSyncedAt: lastErpRow?.updatedAt.toISOString() ?? null,
-    lastCapiSyncedAt: lastCapiRow?.updatedAt.toISOString() ?? null,
+    dlqCount: includeMetaLeads ? dlqCount : 0,
+    lastLeadCapturedAt: includeMetaLeads ? (lastLeadRow?.createdAt.toISOString() ?? null) : null,
+    lastErpSyncedAt: includeMetaLeads ? (lastErpRow?.updatedAt.toISOString() ?? null) : null,
+    lastCapiSyncedAt: includeMetaLeads ? (lastCapiRow?.updatedAt.toISOString() ?? null) : null,
   };
 
+  let metaTotalCount = 0;
   for (const row of statusCounts) {
+    metaTotalCount += row._count._all;
+    if (!includeMetaLeads) continue;
     funnel.total += row._count._all;
     if (row.status === "RAW") funnel.raw = row._count._all;
     if (row.status === "QUALIFIED") funnel.qualified = row._count._all;
@@ -232,17 +315,125 @@ export async function GET(request: NextRequest) {
     if (row.status === "CONVERTED") funnel.converted = row._count._all;
   }
 
-  for (const row of erpCounts) {
-    if (row.erpSyncStatus === "SYNCED") funnel.erpSynced = row._count._all;
-    if (row.erpSyncStatus === "FAILED") funnel.erpFailed = row._count._all;
-    if (row.erpSyncStatus === "PENDING") funnel.erpPending = row._count._all;
-    if (row.erpSyncStatus === "SKIPPED") funnel.erpSkipped = row._count._all;
+  if (includeMetaLeads) {
+    for (const row of erpCounts) {
+      if (row.erpSyncStatus === "SYNCED") funnel.erpSynced = row._count._all;
+      if (row.erpSyncStatus === "FAILED") funnel.erpFailed = row._count._all;
+      if (row.erpSyncStatus === "PENDING") funnel.erpPending = row._count._all;
+      if (row.erpSyncStatus === "SKIPPED") funnel.erpSkipped = row._count._all;
+    }
+
+    for (const row of capiCounts) {
+      if (row.capiSyncStatus === "SYNCED") funnel.capiSynced = row._count._all;
+      if (row.capiSyncStatus === "FAILED") funnel.capiFailed = row._count._all;
+      if (row.capiSyncStatus === "PENDING") funnel.capiPending = row._count._all;
+    }
   }
 
-  for (const row of capiCounts) {
-    if (row.capiSyncStatus === "SYNCED") funnel.capiSynced = row._count._all;
-    if (row.capiSyncStatus === "FAILED") funnel.capiFailed = row._count._all;
-    if (row.capiSyncStatus === "PENDING") funnel.capiPending = row._count._all;
+  let scopeStartMs: number | null = null;
+  let scopeEndMs: number | null = null;
+  if (startDateRaw) {
+    const s = startDateRaw.includes("T")
+      ? new Date(startDateRaw)
+      : new Date(`${startDateRaw}T00:00:00.000Z`);
+    if (!Number.isNaN(s.getTime())) scopeStartMs = s.getTime();
+  }
+  if (endDateRaw) {
+    const e = endDateRaw.includes("T")
+      ? new Date(endDateRaw)
+      : new Date(`${endDateRaw}T23:59:59.999Z`);
+    if (!Number.isNaN(e.getTime())) scopeEndMs = e.getTime();
+  }
+
+  const websiteInDateScope = websiteFetch.leads.filter((w) => {
+    const ms = new Date(w.metaCreatedTime).getTime();
+    if (scopeStartMs !== null && ms < scopeStartMs) return false;
+    if (scopeEndMs !== null && ms > scopeEndMs) return false;
+    return true;
+  });
+
+  const websiteScopedByPlatform = websiteInDateScope.filter((w) =>
+    !platformParam || platformParam === "ALL" ? true : w.platform === platformParam
+  );
+
+  const searchLower = search.toLowerCase();
+  const filteredWebsiteLeads: NormalizedWebsiteLead[] = includeWebsiteLeads
+    ? websiteScopedByPlatform.filter((w) => {
+        if (status && w.status !== status) return false;
+        if (erpSyncStatus && w.erpSyncStatus !== erpSyncStatus) return false;
+        if (capiSyncStatus && w.capiSyncStatus !== capiSyncStatus) return false;
+        if (projectName && w.mappedProjectName !== projectName) return false;
+        if (campaignId && w.campaignId !== campaignId) return false;
+        if (formId && w.formId !== formId) return false;
+        if (searchLower) {
+          const hay = [
+            w.name,
+            w.email,
+            w.phone,
+            w.phone10Digit,
+            w.leadgenId,
+            w.campaignName,
+            w.mappedProjectName,
+            w.mappedFormName,
+            w.source,
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(searchLower)) return false;
+        }
+        return true;
+      })
+    : [];
+
+  const projectTotals = new Map<string, number>();
+  const campaignProjectMap = new Map<string, string>();
+  const formBreakdownMap = new Map<
+    string,
+    {
+      formId: string;
+      formName: string;
+      campaignId: string;
+      campaignName: string;
+      projectName: string;
+      total: number;
+    }
+  >();
+
+  if (includeMetaLeads) {
+    for (const g of hierarchyGroups) {
+      const mapped = g.formId ? formInfoMap.get(g.formId) : undefined;
+      const resolvedProj = inferLeadProjectName(
+        mapped?.projectName,
+        g.erpProjectName,
+        g.campaignName,
+        mapped?.formName
+      );
+      const cKey = g.campaignId ?? "unattributed";
+      const cName =
+        g.campaignName ??
+        (g.campaignId ? `Campaign ${g.campaignId}` : "Unattributed / Organic");
+      const fKey = g.formId ?? "unattributed";
+      const fName =
+        mapped?.formName ?? (g.formId ? `Form ${g.formId}` : "No Form Attached");
+
+      projectTotals.set(resolvedProj, (projectTotals.get(resolvedProj) ?? 0) + g._count._all);
+      if (!campaignProjectMap.has(cKey) || campaignProjectMap.get(cKey) === "Unmapped Project") {
+        campaignProjectMap.set(cKey, resolvedProj);
+      }
+
+      const fbKey = `${resolvedProj}::${cKey}::${fKey}`;
+      const fb = formBreakdownMap.get(fbKey) ?? {
+        formId: fKey,
+        formName: fName,
+        campaignId: cKey,
+        campaignName: cName,
+        projectName: resolvedProj,
+        total: 0,
+      };
+      fb.total += g._count._all;
+      formBreakdownMap.set(fbKey, fb);
+    }
   }
 
   const campaignMap = new Map<
@@ -250,6 +441,7 @@ export async function GET(request: NextRequest) {
     {
       campaignId: string;
       campaignName: string;
+      projectName: string;
       total: number;
       raw: number;
       qualified: number;
@@ -258,37 +450,175 @@ export async function GET(request: NextRequest) {
     }
   >();
 
-  for (const row of allLeadsForCampaigns) {
-    const key = row.campaignId ?? "unattributed";
-    const entry = campaignMap.get(key) ?? {
-      campaignId: key,
-      campaignName: row.campaignName ?? (row.campaignId ? `Campaign ${row.campaignId}` : "Unattributed / Organic"),
-      total: 0,
-      raw: 0,
-      qualified: 0,
-      converted: 0,
-      capiSynced: 0,
-    };
-    const count = row._count._all;
-    entry.total += count;
-    if (row.status === "RAW") entry.raw += count;
-    if (row.status === "QUALIFIED") entry.qualified += count;
-    if (row.status === "CONVERTED") entry.converted += count;
-    if (row.capiSyncStatus === "SYNCED") entry.capiSynced += count;
-    campaignMap.set(key, entry);
+  if (includeMetaLeads) {
+    for (const row of allLeadsForCampaigns) {
+      const key = row.campaignId ?? "unattributed";
+      const entry = campaignMap.get(key) ?? {
+        campaignId: key,
+        campaignName:
+          row.campaignName ??
+          (row.campaignId ? `Campaign ${row.campaignId}` : "Unattributed / Organic"),
+        projectName:
+          campaignProjectMap.get(key) ??
+          inferLeadProjectName(null, null, row.campaignName, null),
+        total: 0,
+        raw: 0,
+        qualified: 0,
+        converted: 0,
+        capiSynced: 0,
+      };
+      const count = row._count._all;
+      entry.total += count;
+      if (row.status === "RAW") entry.raw += count;
+      if (row.status === "QUALIFIED") entry.qualified += count;
+      if (row.status === "CONVERTED") entry.converted += count;
+      if (row.capiSyncStatus === "SYNCED") entry.capiSynced += count;
+      campaignMap.set(key, entry);
+    }
   }
 
+  if (includeWebsiteLeads) {
+    for (const w of websiteScopedByPlatform) {
+      projectTotals.set(
+        w.mappedProjectName,
+        (projectTotals.get(w.mappedProjectName) ?? 0) + 1
+      );
+
+      const cKey = w.campaignId ?? "websrc:SEO:SEO";
+      const cName = w.campaignName ?? w.platformLabel;
+      const campEntry = campaignMap.get(cKey) ?? {
+        campaignId: cKey,
+        campaignName: cName,
+        projectName: w.mappedProjectName,
+        total: 0,
+        raw: 0,
+        qualified: 0,
+        converted: 0,
+        capiSynced: 0,
+      };
+      campEntry.total += 1;
+      campEntry.raw += 1;
+      campaignMap.set(cKey, campEntry);
+
+      const fKey = w.formId ?? "web-direct";
+      const fbKey = `${w.mappedProjectName}::${cKey}::${fKey}`;
+      const fb = formBreakdownMap.get(fbKey) ?? {
+        formId: fKey,
+        formName: w.mappedFormName,
+        campaignId: cKey,
+        campaignName: cName,
+        projectName: w.mappedProjectName,
+        total: 0,
+      };
+      fb.total += 1;
+      formBreakdownMap.set(fbKey, fb);
+    }
+  }
+
+  const projectBreakdown = Array.from(projectTotals.entries())
+    .map(([projName, total]) => ({ projectName: projName, total }))
+    .sort((a, b) => b.total - a.total);
   const campaignBreakdown = Array.from(campaignMap.values()).sort((a, b) => b.total - a.total);
+  const formBreakdown = Array.from(formBreakdownMap.values()).sort((a, b) => b.total - a.total);
+
+  const enrichedMetaLeads = leads.map((l) => {
+    const mapped = l.formId ? formInfoMap.get(l.formId) : undefined;
+    return {
+      ...l,
+      recordOrigin: "META_CRM" as const,
+      platformLabel:
+        l.platform?.toLowerCase() === "ig"
+          ? "Meta (IG Lead Ad)"
+          : l.platform?.toLowerCase() === "fb"
+            ? "Meta (FB Lead Ad)"
+            : "Meta (Lead Ad)",
+      mappedFormName: mapped?.formName ?? null,
+      mappedProjectName: inferLeadProjectName(
+        mapped?.projectName,
+        l.erpProjectName,
+        l.campaignName,
+        mapped?.formName
+      ),
+    };
+  });
+
+  const combinedRows = includeWebsiteLeads
+    ? [...enrichedMetaLeads, ...filteredWebsiteLeads].sort((a, b) => {
+        const tA = new Date(a.metaCreatedTime ?? a.createdAt).getTime();
+        const tB = new Date(b.metaCreatedTime ?? b.createdAt).getTime();
+        return tB - tA;
+      })
+    : enrichedMetaLeads;
+
+  const totalCombinedFiltered = totalMetaFiltered + filteredWebsiteLeads.length;
+  const pagedLeads = includeWebsiteLeads
+    ? combinedRows.slice((page - 1) * limit, page * limit)
+    : combinedRows;
+
+  if (includeWebsiteLeads) {
+    const todayStartMs = todayStart.getTime();
+    const todayEndMs = todayEnd.getTime();
+    const yestStartMs = yesterdayStart.getTime();
+    const yestEndMs = yesterdayEnd.getTime();
+    for (const w of websiteScopedByPlatform) {
+      funnel.total += 1;
+      funnel.raw += 1;
+      const ms = new Date(w.metaCreatedTime).getTime();
+      if (ms >= todayStartMs && ms <= todayEndMs) funnel.today += 1;
+      if (ms >= yestStartMs && ms <= yestEndMs) funnel.yesterday += 1;
+      if (w.erpSyncStatus === "SYNCED") funnel.erpSynced += 1;
+      else if (w.erpSyncStatus === "FAILED") funnel.erpFailed += 1;
+      else if (w.erpSyncStatus === "PENDING") funnel.erpPending += 1;
+      else if (w.erpSyncStatus === "SKIPPED") funnel.erpSkipped += 1;
+      if (!funnel.lastLeadCapturedAt || w.metaCreatedTime > funnel.lastLeadCapturedAt) {
+        funnel.lastLeadCapturedAt = w.metaCreatedTime;
+      }
+    }
+  }
+
+  const platformCounts = {
+    META_LEAD_ADS: metaTotalCount,
+    SEO: websiteInDateScope.filter((w) => w.platform === "SEO").length,
+    META_WEBSITE: websiteInDateScope.filter((w) => w.platform === "META_WEBSITE").length,
+    GOOGLE_ADS: websiteInDateScope.filter((w) => w.platform === "GOOGLE_ADS").length,
+  };
+
+  const platformBreakdown = [
+    {
+      platform: "META_LEAD_ADS" as const,
+      label: "Meta — Lead Ads",
+      total: platformCounts.META_LEAD_ADS,
+    },
+    {
+      platform: "SEO" as const,
+      label: "SEO — Website",
+      total: platformCounts.SEO,
+    },
+    {
+      platform: "META_WEBSITE" as const,
+      label: "Meta — Website (UTM)",
+      total: platformCounts.META_WEBSITE,
+    },
+    {
+      platform: "GOOGLE_ADS" as const,
+      label: "Google Ads — Website",
+      total: platformCounts.GOOGLE_ADS,
+    },
+  ];
 
   return NextResponse.json({
-    leads,
+    leads: pagedLeads,
     pagination: {
       page,
       limit,
-      total: totalFiltered,
-      totalPages: Math.max(1, Math.ceil(totalFiltered / limit)),
+      total: totalCombinedFiltered,
+      totalPages: Math.max(1, Math.ceil(totalCombinedFiltered / limit)),
     },
     funnel,
+    platformBreakdown,
+    projectBreakdown,
     campaignBreakdown,
+    formBreakdown,
+    websiteWarning: websiteFetch.warning,
   });
 }

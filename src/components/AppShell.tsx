@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   AlertOctagon,
@@ -168,9 +168,55 @@ const BREADCRUMBS: Record<string, { group: string; page: string }> = {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [lastSyncLabel, setLastSyncLabel] = useState<string | null>(null);
+  const [selectedPlatform, setSelectedPlatform] = useState<string>("");
+
+  useEffect(() => {
+    const syncPlatformState = () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const urlPlat = params.get("platform");
+        if (urlPlat !== null) {
+          setSelectedPlatform(urlPlat);
+          window.localStorage.setItem("leadflow:platform", urlPlat);
+          return;
+        }
+        const saved = window.localStorage.getItem("leadflow:platform") ?? "";
+        setSelectedPlatform(saved);
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    syncPlatformState();
+    const onPlatformChange = (ev: Event) => {
+      const custom = ev as CustomEvent<{ platform?: string }>;
+      setSelectedPlatform(custom.detail?.platform ?? "");
+    };
+    window.addEventListener("leadflow:platform", onPlatformChange);
+    return () => window.removeEventListener("leadflow:platform", onPlatformChange);
+  }, [pathname]);
+
+  const handleHeaderPlatformChange = (nextPlat: string) => {
+    setSelectedPlatform(nextPlat);
+    try {
+      window.localStorage.setItem("leadflow:platform", nextPlat);
+    } catch {
+      // Ignore storage errors
+    }
+    window.dispatchEvent(
+      new CustomEvent("leadflow:platform", { detail: { platform: nextPlat } })
+    );
+    const supportsInlineSwitch =
+      pathname === "/" || pathname === "/lead-dashboard" || pathname === "/lead-pipeline";
+    if (!supportsInlineSwitch) {
+      router.push(
+        nextPlat ? `/lead-dashboard?platform=${encodeURIComponent(nextPlat)}` : "/lead-dashboard"
+      );
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -260,39 +306,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-white">
-      <div>
-        {/* Brand Header */}
-        <div className="border-b border-[#E5E0D5] px-4 py-3.5">
-          <Link href="/" className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/img-element */}
-            <img
-              src="/images/guru-punvaanii-logo.png"
-              alt="Guru Punvaanii - Fair Policy | Fair Property"
-              width={280}
-              height={163}
-              className="h-14 w-auto shrink-0 object-contain"
-            />
-            <div className="min-w-0 border-l border-[#E5E0D5] pl-3">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#B6893B]">
-                LeadFlow
-              </div>
-              <div className="text-[10px] font-medium text-[#666A6E]">
-                Meta &amp; StrategicERP
-              </div>
+    <div className="flex h-full flex-col overflow-hidden bg-white">
+      {/* Brand Header - Fixed at top */}
+      <div className="shrink-0 border-b border-[#E5E0D5] bg-white px-4 py-3.5">
+        <Link href="/" className="flex items-center gap-3">
+          {/* eslint-disable-next-line @next/next/img-element */}
+          <img
+            src="/images/guru-punvaanii-logo.png"
+            alt="Guru Punvaanii - Fair Policy | Fair Property"
+            width={280}
+            height={163}
+            className="h-14 w-auto shrink-0 object-contain"
+          />
+          <div className="min-w-0 border-l border-[#E5E0D5] pl-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#B6893B]">
+              LeadFlow
             </div>
-          </Link>
-        </div>
+            <div className="text-[10px] font-medium text-[#666A6E]">
+              Meta &amp; StrategicERP
+            </div>
+          </div>
+        </Link>
+      </div>
 
+      {/* Scrollable Menu & Footer Area */}
+      <div className="erp-scroll flex min-h-0 flex-1 flex-col justify-between overflow-y-auto">
         {/* Navigation Links */}
         <nav aria-label="Primary navigation" className="space-y-6 px-3 py-5">
           {renderNavSection("Workspace", WORKSPACE_NAV)}
           {renderNavSection("Integration", INTEGRATION_NAV)}
         </nav>
-      </div>
 
-      {/* Sidebar Footer: Profile & Token Health (never exposes raw token) */}
-      <div className="border-t border-[#E5E0D5] bg-[#FAF8F3] p-3.5 space-y-2.5">
+        {/* Sidebar Footer: Profile & Token Health (never exposes raw token) */}
+        <div className="shrink-0 border-t border-[#E5E0D5] bg-[#FAF8F3] p-3.5 space-y-2.5">
         {health ? (
           <Link
             href={health.metaConnected ? "/connected-apps" : "/login"}
@@ -352,13 +398,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
       </div>
+      </div>
     </div>
   );
 
   return (
     <div className="min-h-screen bg-[#F9F8F6] text-[#2E3133] lg:flex">
-      {/* Desktop Fixed Left Sidebar (272px) */}
-      <aside className="no-print hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:block lg:w-[272px] lg:border-r lg:border-[#E5E0D5]">
+      {/* Desktop Fixed Left Sidebar (272px, brand fixed + scrollable nav) */}
+      <aside className="no-print hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:block lg:w-[272px] lg:overflow-hidden lg:border-r lg:border-[#E5E0D5]">
         {sidebarContent}
       </aside>
 
@@ -369,12 +416,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="fixed inset-0 bg-[#2E3133]/40 backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
           />
-          <div className="relative z-10 h-full w-72 border-r border-[#E5E0D5] bg-white shadow-xl">
+          <div className="relative z-10 h-full w-72 overflow-hidden border-r border-[#E5E0D5] bg-white shadow-xl">
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Close navigation"
-              className="absolute right-3 top-4 rounded-lg p-1.5 text-[#666A6E] hover:bg-[#F9F8F6] hover:text-[#2E3133]"
+              className="absolute right-3 top-4 z-20 rounded-lg p-1.5 text-[#666A6E] hover:bg-[#F9F8F6] hover:text-[#2E3133]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -383,8 +430,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Main Workspace Area */}
-      <div className="flex min-h-screen flex-1 flex-col lg:pl-[272px]">
+      {/* Main Workspace Area (min-w-0 prevents flex children from blowing past viewport on zoom) */}
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:pl-[272px]">
         {/* Top Context Header */}
         <header className="no-print sticky top-0 z-30 border-b border-[#E5E0D5] bg-white">
           <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -404,7 +451,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </nav>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+              {/* Global Platform Switcher in Header */}
+              <div className="flex items-center gap-1.5 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1">
+                <span className="hidden text-[10px] font-bold uppercase tracking-wider text-[#B8660C] sm:inline">
+                  Platform:
+                </span>
+                <select
+                  aria-label="Select platform"
+                  value={selectedPlatform}
+                  onChange={(e) => handleHeaderPlatformChange(e.target.value)}
+                  className="cursor-pointer bg-transparent text-xs font-bold text-[#2E3133] focus:outline-none"
+                >
+                  <option value="">All Platforms</option>
+                  <option value="META_LEAD_ADS">Meta — Lead Ads</option>
+                  <option value="SEO">SEO — Website</option>
+                  <option value="META_WEBSITE">Meta — Website (UTM)</option>
+                  <option value="GOOGLE_ADS">Google Ads — Website</option>
+                </select>
+              </div>
+
               <div
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${dbUp && health?.metaConnected
                   ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
@@ -441,7 +507,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="print-full mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="print-full mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {children}
         </main>
       </div>

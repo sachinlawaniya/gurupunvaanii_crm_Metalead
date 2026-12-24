@@ -29,12 +29,16 @@ export function HorizontalScrollTable({
 
   useEffect(() => {
     updateIndicators();
+    const rafId = requestAnimationFrame(updateIndicators);
     const el = bodyScrollRef.current;
     const ro = typeof ResizeObserver !== "undefined" && el ? new ResizeObserver(updateIndicators) : null;
     if (el && ro) ro.observe(el);
     window.addEventListener("resize", updateIndicators);
+    window.visualViewport?.addEventListener("resize", updateIndicators);
     return () => {
+      cancelAnimationFrame(rafId);
       window.removeEventListener("resize", updateIndicators);
+      window.visualViewport?.removeEventListener("resize", updateIndicators);
       ro?.disconnect();
     };
   }, [watchKey, updateIndicators]);
@@ -72,7 +76,7 @@ export function HorizontalScrollTable({
   const hasOverflow = canScrollLeft || canScrollRight;
 
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2">
       {/* Visible Left / Right Scroll Controls Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] px-3 py-1.5 text-xs">
         <div className="flex items-center gap-2 text-[#666A6E]">
@@ -126,7 +130,7 @@ export function HorizontalScrollTable({
       </div>
 
       {/* Main Scrollable Table Container with Edge Indicator Shadows */}
-      <div className="relative rounded-lg border border-[#E5E0D5]">
+      <div className="relative min-w-0 rounded-lg border border-[#E5E0D5]">
         {canScrollLeft && (
           <div
             aria-hidden="true"
