@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getSessionConnectionId } from "@/lib/session";
+import {
+  fetchAllWebsiteLeadsSafe,
+  overlayErpStatusOnWebsiteLeads,
+} from "@/lib/website-mysql";
 
 const WEEKDAY_ORDER = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
@@ -104,7 +108,7 @@ export async function GET(request: NextRequest) {
         : {}),
     };
 
-    const [allLeads, formMappings, erpProjects, statusEvents, webhookStats, latestRateLimit] =
+    const [allLeads, formMappings, erpProjects, statusEvents, webhookStats, latestRateLimit, websiteFetch] =
       await Promise.all([
         prisma.lead.findMany({
           where: leadWhere,
@@ -118,6 +122,7 @@ export async function GET(request: NextRequest) {
             adId: true,
             adName: true,
             adSetName: true,
+            platform: true,
             name: true,
             email: true,
             phone: true,
@@ -185,7 +190,19 @@ export async function GET(request: NextRequest) {
             recordedAt: true,
           },
         }),
+        fetchAllWebsiteLeadsSafe(),
       ]);
+
+    const websiteWithErp = await overlayErpStatusOnWebsiteLeads(websiteFetch.leads);
+    const startMs = startDate ? startDate.getTime() : null;
+    const endMs = endDate ? endDate.getTime() : null;
+    const websiteFiltered = websiteWithErp.filter((w) => {
+      const ms = new Date(w.metaCreatedTime).getTime();
+      if (startMs !== null && ms < startMs) return false;
+      if (endMs !== null && ms > endMs) return false;
+      if (projectFilter && w.mappedProjectName !== projectFilter) return false;
+      return true;
+    });
 
     const mappingByFormId = new Map(formMappings.map((m) => [m.formId, m]));
 
@@ -193,6 +210,9 @@ export async function GET(request: NextRequest) {
     const projectSet = new Set<string>(erpProjects.map((p) => p.name));
     for (const m of formMappings) {
       if (m.projectName?.trim()) projectSet.add(m.projectName.trim());
+    }
+    for (const w of websiteWithErp) {
+      if (w.mappedProjectName?.trim()) projectSet.add(w.mappedProjectName.trim());
     }
     const availableProjects = Array.from(projectSet).sort((a, b) => a.localeCompare(b));
 
@@ -733,8 +753,187 @@ export async function GET(request: NextRequest) {
     const peakHour = [...hourBuckets].sort((a, b) => b.total - a.total)[0];
     const peakWeekday = [...weekdays].sort((a, b) => b.total - a.total)[0];
 
+    // ------------------------------------------------------------------
+    // Cross-Platform Qualification Comparison (Meta FB / IG + SEO + Google Ads + Meta Website)
+    // ------------------------------------------------------------------
+    type CompBucket = {
+      platformKey: string;
+      platformLabel: string;
+      filterParam: string;
+      total: number;
+      inProcess: number;
+      qualified: number;
+      converted: number;
+      disqualified: number;
+      erpSynced: number;
+      capiSynced: number;
+    };
+
+    const compMap = new Map<string, CompBucket>();
+    const projectByPlatformMap = new Map<
+      string,
+      {
+        key: string;
+        projectName: string;
+        platformKey: string;
+        platformLabel: string;
+        filterParam: string;
+        total: number;
+        inProcess: number;
+        qualified: number;
+        converted: number;
+        disqualified: number;
+      }
+    >();
+
+    const recordComparison = (item: {
+      platformKey: string;
+      platformLabel: string;
+      filterParam: string;
+      projectName: string;
+      status: string;
+      erpSynced: boolean;
+      capiSynced: boolean;
+    }) => {
+      const bucket = compMap.get(item.platformKey) ?? {
+        platformKey: item.platformKey,
+        platformLabel: item.platformLabel,
+        filterParam: item.filterParam,
+        total: 0,
+        inProcess: 0,
+        qualified: 0,
+        converted: 0,
+        disqualified: 0,
+        erpSynced: 0,
+        capiSynced: 0,
+      };
+      bucket.total += 1;
+      if (item.status === "RAW") bucket.inProcess += 1;
+      else if (item.status === "QUALIFIED") bucket.qualified += 1;
+      else if (item.status === "CONVERTED") bucket.converted += 1;
+      else if (item.status === "DISQUALIFIED") bucket.disqualified += 1;
+      if (item.erpSynced) bucket.erpSynced += 1;
+      if (item.capiSynced) bucket.capiSynced += 1;
+      compMap.set(item.platformKey, bucket);
+
+      const ppKey = `${item.projectName}__${item.platformKey}`;
+      const pp = projectByPlatformMap.get(ppKey) ?? {
+        key: ppKey,
+        projectName: item.projectName,
+        platformKey: item.platformKey,
+        platformLabel: item.platformLabel,
+        filterParam: item.filterParam,
+        total: 0,
+        inProcess: 0,
+        qualified: 0,
+        converted: 0,
+        disqualified: 0,
+      };
+      pp.total += 1;
+      if (item.status === "RAW") pp.inProcess += 1;
+      else if (item.status === "QUALIFIED") pp.qualified += 1;
+      else if (item.status === "CONVERTED") pp.converted += 1;
+      else if (item.status === "DISQUALIFIED") pp.disqualified += 1;
+      projectByPlatformMap.set(ppKey, pp);
+    };
+
+    for (const l of leads) {
+      const rawPlat = (l.platform ?? "").trim().toLowerCase();
+      const platformKey =
+        rawPlat === "fb" ? "META_FB" : rawPlat === "ig" ? "META_IG" : "META_OTHER";
+      const platformLabel =
+        rawPlat === "fb"
+          ? "Meta — Facebook (FB Lead Ads)"
+          : rawPlat === "ig"
+            ? "Meta — Instagram (IG Lead Ads)"
+            : "Meta — Lead Ads (Unspecified)";
+      recordComparison({
+        platformKey,
+        platformLabel,
+        filterParam: "META_LEAD_ADS",
+        projectName: getProjectForLead(l.formId, l.campaignName),
+        status: l.status,
+        erpSynced: l.erpSyncStatus === "SYNCED",
+        capiSynced: l.capiSyncStatus === "SYNCED",
+      });
+    }
+
+    for (const w of websiteFiltered) {
+      recordComparison({
+        platformKey: w.platform,
+        platformLabel:
+          w.platform === "SEO"
+            ? "SEO — Website"
+            : w.platform === "GOOGLE_ADS"
+              ? "Google Ads — Website"
+              : "Meta — Website (UTM)",
+        filterParam: w.platform,
+        projectName: w.mappedProjectName,
+        status: w.status,
+        erpSynced: w.erpSyncStatus === "SYNCED",
+        capiSynced: false,
+      });
+    }
+
+    const compGrandTotal = leads.length + websiteFiltered.length;
+    const platforms = Array.from(compMap.values())
+      .map((b) => {
+        const qualifiedTotal = b.qualified + b.converted;
+        const decidedCount = qualifiedTotal + b.disqualified;
+        return {
+          ...b,
+          qualifiedTotal,
+          decidedCount,
+          sharePct: compGrandTotal > 0 ? Math.round((b.total / compGrandTotal) * 100) : 0,
+          qualifyRatePct: b.total > 0 ? Math.round((qualifiedTotal / b.total) * 100) : 0,
+          decidedQualifyRatePct:
+            decidedCount > 0 ? Math.round((qualifiedTotal / decidedCount) * 100) : 0,
+          disqRatePct: b.total > 0 ? Math.round((b.disqualified / b.total) * 100) : 0,
+          erpSyncRatePct: b.total > 0 ? Math.round((b.erpSynced / b.total) * 100) : 0,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+
+    const compQualifiedTotal = platforms.reduce((s, x) => s + x.qualified, 0);
+    const compConvertedTotal = platforms.reduce((s, x) => s + x.converted, 0);
+    const compDisqTotal = platforms.reduce((s, x) => s + x.disqualified, 0);
+    const compInProcTotal = platforms.reduce((s, x) => s + x.inProcess, 0);
+    const compDecidedAll = compQualifiedTotal + compConvertedTotal + compDisqTotal;
+
+    const projectByPlatform = Array.from(projectByPlatformMap.values())
+      .map((r) => {
+        const qTot = r.qualified + r.converted;
+        return {
+          ...r,
+          qualifiedTotal: qTot,
+          qualifyRatePct: r.total > 0 ? Math.round((qTot / r.total) * 100) : 0,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+
     return NextResponse.json({
       availableProjects,
+      platformComparison: {
+        summary: {
+          total: compGrandTotal,
+          qualified: compQualifiedTotal,
+          converted: compConvertedTotal,
+          qualifiedTotal: compQualifiedTotal + compConvertedTotal,
+          disqualified: compDisqTotal,
+          inProcess: compInProcTotal,
+          qualifyRatePct:
+            compGrandTotal > 0
+              ? Math.round(((compQualifiedTotal + compConvertedTotal) / compGrandTotal) * 100)
+              : 0,
+          decidedQualifyRatePct:
+            compDecidedAll > 0
+              ? Math.round(((compQualifiedTotal + compConvertedTotal) / compDecidedAll) * 100)
+              : 0,
+        },
+        platforms,
+        projectByPlatform,
+        websiteWarning: websiteFetch.warning,
+      },
       projectSummary,
       funnelTat: {
         ...stageCounts,

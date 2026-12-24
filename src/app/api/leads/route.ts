@@ -5,6 +5,7 @@ import { getSessionConnectionId } from "@/lib/session";
 import {
   fetchAllWebsiteLeadsSafe,
   NormalizedWebsiteLead,
+  overlayErpStatusOnWebsiteLeads,
   PlatformKey,
 } from "@/lib/website-mysql";
 
@@ -345,7 +346,9 @@ export async function GET(request: NextRequest) {
     if (!Number.isNaN(e.getTime())) scopeEndMs = e.getTime();
   }
 
-  const websiteInDateScope = websiteFetch.leads.filter((w) => {
+  const websiteWithErp = await overlayErpStatusOnWebsiteLeads(websiteFetch.leads);
+
+  const websiteInDateScope = websiteWithErp.filter((w) => {
     const ms = new Date(w.metaCreatedTime).getTime();
     if (scopeStartMs !== null && ms < scopeStartMs) return false;
     if (scopeEndMs !== null && ms > scopeEndMs) return false;
@@ -497,7 +500,9 @@ export async function GET(request: NextRequest) {
         capiSynced: 0,
       };
       campEntry.total += 1;
-      campEntry.raw += 1;
+      if (w.status === "RAW") campEntry.raw += 1;
+      else if (w.status === "QUALIFIED") campEntry.qualified += 1;
+      else if (w.status === "CONVERTED") campEntry.converted += 1;
       campaignMap.set(cKey, campEntry);
 
       const fKey = w.formId ?? "web-direct";
@@ -562,7 +567,10 @@ export async function GET(request: NextRequest) {
     const yestEndMs = yesterdayEnd.getTime();
     for (const w of websiteScopedByPlatform) {
       funnel.total += 1;
-      funnel.raw += 1;
+      if (w.status === "RAW") funnel.raw += 1;
+      else if (w.status === "QUALIFIED") funnel.qualified += 1;
+      else if (w.status === "DISQUALIFIED") funnel.disqualified += 1;
+      else if (w.status === "CONVERTED") funnel.converted += 1;
       const ms = new Date(w.metaCreatedTime).getTime();
       if (ms >= todayStartMs && ms <= todayEndMs) funnel.today += 1;
       if (ms >= yestStartMs && ms <= yestEndMs) funnel.yesterday += 1;

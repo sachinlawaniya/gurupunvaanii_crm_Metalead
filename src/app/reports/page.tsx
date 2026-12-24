@@ -11,6 +11,7 @@ import {
   Download,
   Filter,
   IndianRupee,
+  Layers,
   Megaphone,
   PieChart,
   Printer,
@@ -23,6 +24,7 @@ import {
 import { CircleChart, getPaletteColor } from "@/components/CircleChart";
 
 type ReportTabId =
+  | "platform-comparison"
   | "project-summary"
   | "funnel-tat"
   | "budget-intent"
@@ -34,6 +36,52 @@ type ReportTabId =
 
 interface ReportsResponse {
   availableProjects: string[];
+  platformComparison: {
+    summary: {
+      total: number;
+      qualified: number;
+      converted: number;
+      qualifiedTotal: number;
+      disqualified: number;
+      inProcess: number;
+      qualifyRatePct: number;
+      decidedQualifyRatePct: number;
+    };
+    platforms: Array<{
+      platformKey: string;
+      platformLabel: string;
+      filterParam: string;
+      total: number;
+      sharePct: number;
+      inProcess: number;
+      qualified: number;
+      converted: number;
+      qualifiedTotal: number;
+      disqualified: number;
+      decidedCount: number;
+      qualifyRatePct: number;
+      decidedQualifyRatePct: number;
+      disqRatePct: number;
+      erpSynced: number;
+      erpSyncRatePct: number;
+      capiSynced: number;
+    }>;
+    projectByPlatform: Array<{
+      key: string;
+      projectName: string;
+      platformKey: string;
+      platformLabel: string;
+      filterParam: string;
+      total: number;
+      inProcess: number;
+      qualified: number;
+      converted: number;
+      qualifiedTotal: number;
+      disqualified: number;
+      qualifyRatePct: number;
+    }>;
+    websiteWarning: string | null;
+  };
   projectSummary: Array<{
     key: string;
     projectName: string;
@@ -203,14 +251,15 @@ const REPORT_TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: "project-summary", label: "1. Project & Campaign", icon: BarChart3 },
-  { id: "funnel-tat", label: "2. Funnel & TAT", icon: TrendingUp },
-  { id: "budget-intent", label: "3. Budget & Intent", icon: IndianRupee },
-  { id: "creative-form", label: "4. Ad & Form Quality", icon: Megaphone },
-  { id: "erp-audit", label: "5. ERP Sync Audit", icon: DatabaseZap },
-  { id: "capi-signal", label: "6. Meta CAPI Signal", icon: Sparkles },
-  { id: "duplicates-health", label: "7. Duplicates & Health", icon: CopyCheck },
-  { id: "hourly-arrival", label: "8. Hourly & Weekday", icon: Clock },
+  { id: "platform-comparison", label: "1. Platform Comparison", icon: Layers },
+  { id: "project-summary", label: "2. Project & Campaign", icon: BarChart3 },
+  { id: "funnel-tat", label: "3. Funnel & TAT", icon: TrendingUp },
+  { id: "budget-intent", label: "4. Budget & Intent", icon: IndianRupee },
+  { id: "creative-form", label: "5. Ad & Form Quality", icon: Megaphone },
+  { id: "erp-audit", label: "6. ERP Sync Audit", icon: DatabaseZap },
+  { id: "capi-signal", label: "7. Meta CAPI Signal", icon: Sparkles },
+  { id: "duplicates-health", label: "8. Duplicates & Health", icon: CopyCheck },
+  { id: "hourly-arrival", label: "9. Hourly & Weekday", icon: Clock },
 ];
 
 function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
@@ -235,7 +284,7 @@ export default function ReportsPage() {
   const [data, setData] = useState<ReportsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<ReportTabId>("project-summary");
+  const [activeTab, setActiveTab] = useState<ReportTabId>("platform-comparison");
   const [datePreset, setDatePreset] = useState<
     "ALL" | "TODAY" | "YESTERDAY" | "7D" | "30D" | "CUSTOM"
   >("ALL");
@@ -317,6 +366,22 @@ export default function ReportsPage() {
 
   const q = search.trim().toLowerCase();
 
+  const filteredPlatformRows = useMemo(() => {
+    const list = data?.platformComparison.platforms ?? [];
+    if (!q) return list;
+    return list.filter((r) => r.platformLabel.toLowerCase().includes(q));
+  }, [data, q]);
+
+  const filteredProjectByPlatform = useMemo(() => {
+    const list = data?.platformComparison.projectByPlatform ?? [];
+    if (!q) return list;
+    return list.filter(
+      (r) =>
+        r.projectName.toLowerCase().includes(q) ||
+        r.platformLabel.toLowerCase().includes(q)
+    );
+  }, [data, q]);
+
   const filteredProjectSummary = useMemo(() => {
     const list = data?.projectSummary ?? [];
     if (!q) return list;
@@ -395,6 +460,41 @@ export default function ReportsPage() {
             data.pivotMatrix.grandTotal,
           ],
         ]
+      );
+      return;
+    }
+
+    if (activeTab === "platform-comparison") {
+      downloadCsv(
+        `report-platform-comparison-${stamp}.csv`,
+        [
+          "Platform",
+          "Total Leads",
+          "Share %",
+          "Qualified",
+          "Converted",
+          "Not Qualified (Disqualified)",
+          "In Process",
+          "Qualify Rate %",
+          "Decided Qualify Rate %",
+          "Not Qualify Rate %",
+          "ERP Synced",
+          "Meta CAPI Sent",
+        ],
+        filteredPlatformRows.map((r) => [
+          r.platformLabel,
+          r.total,
+          `${r.sharePct}%`,
+          r.qualified,
+          r.converted,
+          r.disqualified,
+          r.inProcess,
+          `${r.qualifyRatePct}%`,
+          `${r.decidedQualifyRatePct}%`,
+          `${r.disqRatePct}%`,
+          r.erpSynced,
+          r.capiSynced,
+        ])
       );
       return;
     }
@@ -698,9 +798,9 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      {/* 8 Report Switcher Tabs */}
+      {/* 9 Report Switcher Tabs */}
       {!presentationMode && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
           {REPORT_TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -987,7 +1087,281 @@ export default function ReportsPage() {
         </div>
       ) : (
         <>
-          {/* TAB 1: Project & Campaign Summary */}
+          {/* TAB 1: Platform Comparison Report (Meta FB/IG + SEO + Google Ads + Meta Website) */}
+          {activeTab === "platform-comparison" && (
+            <div className="space-y-5">
+              {data.platformComparison.websiteWarning && (
+                <div className="rounded-xl border border-[#F0CFA3] bg-[#FFF5E8] px-4 py-2.5 text-xs font-medium text-[#7A4409]">
+                  Website MySQL note: {data.platformComparison.websiteWarning} (showing Meta CRM metrics).
+                </div>
+              )}
+
+              {/* Summary Strip */}
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
+                  <div className="text-xs font-medium text-[#666A6E]">Total Leads (All Platforms)</div>
+                  <div className="mt-1 text-2xl font-bold text-[#2E3133] tabular-nums">
+                    {data.platformComparison.summary.total}
+                  </div>
+                  <div className="mt-1 text-xs text-[#666A6E]">
+                    Across {data.platformComparison.platforms.length} active channel(s)
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 shadow-xs">
+                  <div className="text-xs font-medium text-[#059669]">Qualified + Converted</div>
+                  <div className="mt-1 text-2xl font-bold text-[#059669] tabular-nums">
+                    {data.platformComparison.summary.qualifiedTotal}
+                  </div>
+                  <div className="mt-1 text-xs text-[#059669]">
+                    {data.platformComparison.summary.qualifyRatePct}% overall •{" "}
+                    {data.platformComparison.summary.decidedQualifyRatePct}% of decided
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-4 shadow-xs">
+                  <div className="text-xs font-medium text-[#E11D48]">Not Qualified (Disqualified)</div>
+                  <div className="mt-1 text-2xl font-bold text-[#E11D48] tabular-nums">
+                    {data.platformComparison.summary.disqualified}
+                  </div>
+                  <div className="mt-1 text-xs text-[#E11D48]">
+                    {data.platformComparison.summary.total > 0
+                      ? `${Math.round((data.platformComparison.summary.disqualified / data.platformComparison.summary.total) * 100)}% of total leads`
+                      : "0% of total leads"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#F0CFA3] bg-[#FFFDF8] p-4 shadow-xs">
+                  <div className="text-xs font-medium text-[#B8660C]">In Process (Follow-Up)</div>
+                  <div className="mt-1 text-2xl font-bold text-[#D97D16] tabular-nums">
+                    {data.platformComparison.summary.inProcess}
+                  </div>
+                  <div className="mt-1 text-xs text-[#666A6E]">
+                    Pending sales qualification feedback
+                  </div>
+                </div>
+              </div>
+
+              {/* Side-by-Side Comparison Donuts */}
+              <div className="grid gap-5 lg:grid-cols-2">
+                <CircleChart
+                  title="Total Leads by Platform"
+                  subtitle="Volume share across Meta FB, Meta IG, SEO, Meta Website & Google Ads"
+                  centerLabel="All Platforms"
+                  slices={data.platformComparison.platforms.map((p, idx) => ({
+                    label: p.platformLabel,
+                    value: p.total,
+                    color: getPaletteColor(idx),
+                  }))}
+                />
+                <CircleChart
+                  title="Qualified + Converted by Platform"
+                  subtitle="Which platform delivers the highest number of qualified buyers"
+                  centerLabel="Qualified"
+                  emptyText="No qualified leads in this filter range yet"
+                  slices={data.platformComparison.platforms
+                    .filter((p) => p.qualifiedTotal > 0)
+                    .map((p, idx) => ({
+                      label: p.platformLabel,
+                      value: p.qualifiedTotal,
+                      color: getPaletteColor(idx),
+                    }))}
+                />
+              </div>
+
+              {/* Platform Comparison Matrix */}
+              <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#2E3133]">
+                      Platform-Wise Qualification Comparison
+                    </h2>
+                    <p className="text-xs text-[#666A6E]">
+                      Total leads, Qualified, Converted, Not Qualified (Disqualified), In Process, aur Qualification Rate % har channel ke liye.
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium text-[#666A6E]">
+                    {filteredPlatformRows.length} platforms
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[920px] text-left text-xs">
+                    <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E]">
+                      <tr>
+                        <th className="px-3 py-2.5">Platform / Channel</th>
+                        <th className="px-3 py-2.5 text-right">Total Leads</th>
+                        <th className="px-3 py-2.5 text-right">Share %</th>
+                        <th className="px-3 py-2.5 text-right text-[#D97D16]">Qualified</th>
+                        <th className="px-3 py-2.5 text-right text-[#059669]">Converted</th>
+                        <th className="px-3 py-2.5 text-right text-[#E11D48]">Not Qualified</th>
+                        <th className="px-3 py-2.5 text-right">In Process</th>
+                        <th className="px-3 py-2.5 text-right">Qualify %</th>
+                        <th className="px-3 py-2.5 text-right" title="Qualified / (Qualified + Not Qualified), excluding In Process">
+                          Decided Qual %
+                        </th>
+                        <th className="px-3 py-2.5 text-right">Not Qual %</th>
+                        <th className="px-3 py-2.5 text-right">ERP Synced</th>
+                        <th className="px-3 py-2.5 text-right">CAPI Sent</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E0D5]">
+                      {filteredPlatformRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={12} className="py-8 text-center text-[#666A6E]">
+                            No platform records found.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredPlatformRows.map((p) => (
+                          <tr key={p.platformKey} className="hover:bg-[#FAF8F3]">
+                            <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
+                              <Link
+                                href={`/lead-dashboard?platform=${encodeURIComponent(p.filterParam)}`}
+                                className="hover:text-[#D97D16] hover:underline"
+                              >
+                                {p.platformLabel}
+                              </Link>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-[#2E3133] tabular-nums">
+                              {p.total}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-[#666A6E] tabular-nums">
+                              {p.sharePct}%
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-[#D97D16] tabular-nums">
+                              {p.qualified}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-[#059669] tabular-nums">
+                              {p.converted}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-[#E11D48] tabular-nums">
+                              {p.disqualified}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-[#666A6E] tabular-nums">
+                              {p.inProcess}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-[#B8660C] tabular-nums">
+                              {p.qualifyRatePct}%
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-[#059669] tabular-nums">
+                              {p.decidedCount > 0 ? `${p.decidedQualifyRatePct}%` : "—"}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-[#E11D48] tabular-nums">
+                              {p.disqRatePct}%
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-[#2E3133] tabular-nums">
+                              {p.erpSynced} ({p.erpSyncRatePct}%)
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-medium text-[#059669] tabular-nums">
+                              {p.capiSynced}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                    {filteredPlatformRows.length > 0 && (
+                      <tfoot className="border-t-2 border-[#E5E0D5] bg-[#F9F8F6] font-bold text-[#2E3133]">
+                        <tr>
+                          <td className="px-3 py-2.5">Grand Total</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">
+                            {data.platformComparison.summary.total}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">100%</td>
+                          <td className="px-3 py-2.5 text-right text-[#D97D16] tabular-nums">
+                            {data.platformComparison.summary.qualified}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-[#059669] tabular-nums">
+                            {data.platformComparison.summary.converted}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-[#E11D48] tabular-nums">
+                            {data.platformComparison.summary.disqualified}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-[#666A6E] tabular-nums">
+                            {data.platformComparison.summary.inProcess}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-[#B8660C] tabular-nums">
+                            {data.platformComparison.summary.qualifyRatePct}%
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-[#059669] tabular-nums">
+                            {data.platformComparison.summary.decidedQualifyRatePct}%
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-[#E11D48] tabular-nums">
+                            {data.platformComparison.summary.total > 0
+                              ? `${Math.round((data.platformComparison.summary.disqualified / data.platformComparison.summary.total) * 100)}%`
+                              : "0%"}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">—</td>
+                          <td className="px-3 py-2.5 text-right">—</td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
+
+              {/* Project × Platform Comparison */}
+              <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#2E3133]">
+                      Project × Platform Breakdown
+                    </h2>
+                    <p className="text-xs text-[#666A6E]">
+                      Har project me Meta FB, Meta IG, SEO, Meta Website, aur Google Ads se kitni leads qualify aur not-qualify huin.
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium text-[#666A6E]">
+                    {filteredProjectByPlatform.length} rows
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#E5E0D5] bg-[#F9F8F6] text-[11px] uppercase text-[#666A6E]">
+                      <tr>
+                        <th className="px-3 py-2.5">Project Name</th>
+                        <th className="px-3 py-2.5">Platform</th>
+                        <th className="px-3 py-2.5 text-right">Total Leads</th>
+                        <th className="px-3 py-2.5 text-right text-[#D97D16]">Qualified</th>
+                        <th className="px-3 py-2.5 text-right text-[#059669]">Converted</th>
+                        <th className="px-3 py-2.5 text-right text-[#E11D48]">Not Qualified</th>
+                        <th className="px-3 py-2.5 text-right">In Process</th>
+                        <th className="px-3 py-2.5 text-right">Qualify %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E0D5]">
+                      {filteredProjectByPlatform.map((r) => (
+                        <tr key={r.key} className="hover:bg-[#FAF8F3]">
+                          <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
+                            {r.projectName}
+                          </td>
+                          <td className="px-3 py-2.5 text-[#666A6E]">{r.platformLabel}</td>
+                          <td className="px-3 py-2.5 text-right font-bold text-[#2E3133] tabular-nums">
+                            {r.total}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-semibold text-[#D97D16] tabular-nums">
+                            {r.qualified}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-semibold text-[#059669] tabular-nums">
+                            {r.converted}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-semibold text-[#E11D48] tabular-nums">
+                            {r.disqualified}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-[#666A6E] tabular-nums">
+                            {r.inProcess}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold text-[#B8660C] tabular-nums">
+                            {r.qualifyRatePct}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: Project & Campaign Summary */}
           {activeTab === "project-summary" && (
             <div className="rounded-xl border border-[#E5E0D5] bg-white p-5 shadow-xs space-y-4">
               <div className="flex items-center justify-between">

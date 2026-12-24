@@ -1,5 +1,11 @@
 import mysql from "mysql2/promise";
+import { prisma } from "@/lib/db";
+import {
+  listErpStatusRulesWithFlags,
+  resolveWinningErpRule,
+} from "@/lib/erp-return";
 import { logger } from "@/lib/logger";
+import { normalizePhone } from "@/lib/normalize";
 
 export type PlatformKey =
   | "META_LEAD_ADS"
@@ -357,5 +363,124 @@ export async function fetchWebsiteLeadDetailById(prefixedId: string) {
   } catch (err) {
     logger.warn({ err, prefixedId }, "Failed reading single website lead from MySQL");
     return null;
+  }
+}
+
+function normalizeProjectTokenForErp(raw?: string | null): string {
+  return (raw ?? "")
+    .toLowerCase()
+    .replace(/guru\s*punvaanii/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function projectsOverlapForErp(a?: string | null, b?: string | null): boolean {
+  const ta = normalizeProjectTokenForErp(a);
+  const tb = normalizeProjectTokenForErp(b);
+  if (!ta || !tb) return true;
+  if (ta.includes(tb) || tb.includes(ta)) return true;
+  if (ta.includes("general") || ta.includes("our projects")) return true;
+  const wordsA = ta.split(/\s+/).filter((w) => w.length >= 3);
+  return wordsA.some((w) => tb.includes(w));
+}
+
+/**
+ * Overlays qualification stage (IN PROCESS / QUALIFIED / DISQUALIFIED / CONVERTED) onto
+ * read-only Website MySQL leads using incoming ERP webhook logs + current ERP Status Rules.
+ */
+export async function overlayErpStatusOnWebsiteLeads(
+  leads: NormalizedWebsiteLead[]
+): Promise<NormalizedWebsiteLead[]> {
+  if (leads.length === 0) return leads;
+
+  try {
+    const [erpLogs, rules] = await Promise.all([
+      prisma.webhookLog.findMany({
+        where: { source: "ERP" },
+        orderBy: { receivedAt: "desc" },
+        take: 600,
+        select: { rawPayload: true },
+      }),
+      listErpStatusRulesWithFlags(),
+    ]);
+
+    if (erpLogs.length === 0) return leads;
+
+    const ruleByStatus = new Map(
+      rules.map((r) => [r.erpStatus.trim().toLowerCase(), r])
+    );
+
+    type ParsedErpEntry = {
+      mobile10: string;
+      projectName: string | null;
+      erpStatus: string | null;
+      analysisParam: string | null;
+      stage: NormalizedWebsiteLead["status"];
+      combinedLabel: string;
+    };
+
+    const entriesByMobile = new Map<string, ParsedErpEntry[]>();
+    for (const log of erpLogs) {
+      const raw = (log.rawPayload ?? {}) as Record<string, unknown>;
+      const rawMobile = String(
+        raw.mobile ?? raw.MobileNo ?? raw.phone ?? ""
+      ).trim();
+      const { tenDigit } = normalizePhone(rawMobile);
+      if (!tenDigit) continue;
+
+      const erpStatusStr =
+        typeof raw.status === "string" && raw.status.trim() ? raw.status.trim() : null;
+      const paramStr =
+        typeof raw.analysis_parameter === "string" && raw.analysis_parameter.trim()
+          ? raw.analysis_parameter.trim()
+          : typeof raw.analysisParameter === "string" && raw.analysisParameter.trim()
+            ? raw.analysisParameter.trim()
+            : null;
+      if (!erpStatusStr && !paramStr) continue;
+
+      const statusRule = erpStatusStr
+        ? ruleByStatus.get(erpStatusStr.toLowerCase()) ?? null
+        : null;
+      const paramRule = paramStr
+        ? ruleByStatus.get(paramStr.toLowerCase()) ?? null
+        : null;
+      const winning = resolveWinningErpRule(statusRule, paramRule);
+      const stage = (winning?.isActive ? winning.crmStage : "RAW") as NormalizedWebsiteLead["status"];
+      const combinedLabel = [erpStatusStr, paramStr].filter(Boolean).join(" • ");
+
+      const list = entriesByMobile.get(tenDigit) ?? [];
+      list.push({
+        mobile10: tenDigit,
+        projectName:
+          typeof raw.project_name === "string" ? raw.project_name.trim() : null,
+        erpStatus: erpStatusStr,
+        analysisParam: paramStr,
+        stage,
+        combinedLabel,
+      });
+      entriesByMobile.set(tenDigit, list);
+    }
+
+    return leads.map((lead) => {
+      if (!lead.phone10Digit) return lead;
+      const matches = entriesByMobile.get(lead.phone10Digit);
+      if (!matches || matches.length === 0) return lead;
+
+      const best =
+        matches.find((m) => projectsOverlapForErp(lead.mappedProjectName, m.projectName)) ??
+        null;
+      if (!best) return lead;
+
+      return {
+        ...lead,
+        status: best.stage,
+        erpStatus: best.combinedLabel || lead.erpStatus,
+        erpLeadStage: best.erpStatus ?? lead.erpLeadStage,
+        erpAnalysisParam: best.analysisParam ?? lead.erpAnalysisParam,
+      };
+    });
+  } catch (err) {
+    logger.warn({ err }, "Failed overlaying ERP webhook logs on website leads");
+    return leads;
   }
 }
