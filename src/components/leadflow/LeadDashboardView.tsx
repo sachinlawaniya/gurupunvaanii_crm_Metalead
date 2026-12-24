@@ -16,11 +16,16 @@ import {
   LeadStatusValue,
   PageHeader,
   SectionCard,
-  SkeletonBlock,
   SyncStatusBadge,
   SyncStatusValue,
+  TableSkeleton,
 } from "@/components/leadflow/ui";
 import { HorizontalScrollTable } from "@/components/leadflow/HorizontalScrollTable";
+import {
+  clearClientCache,
+  readClientCache,
+  writeClientCache,
+} from "@/lib/client-cache";
 
 function getInitials(name?: string | null): string {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
@@ -241,9 +246,8 @@ export function LeadDashboardView() {
     }
   };
 
-  const loadLeads = useCallback(async () => {
-    setRefreshing(true);
-    try {
+  const loadLeads = useCallback(
+    async (forceRefresh = false) => {
       const params = new URLSearchParams({
         page: String(page),
         limit: "20",
@@ -259,31 +263,47 @@ export function LeadDashboardView() {
       if (erpFilter) params.set("erpSyncStatus", erpFilter);
       if (capiFilter) params.set("capiSyncStatus", capiFilter);
 
-      const res = await fetch(`/api/leads?${params.toString()}`);
-      if (res.ok) {
-        setData((await res.json()) as LeadsApiResponse);
-        window.dispatchEvent(new CustomEvent("leadflow:updated"));
+      const cacheKey = `leads:${params.toString()}`;
+      if (!forceRefresh) {
+        const cached = readClientCache<LeadsApiResponse>(cacheKey, 90_000);
+        if (cached) {
+          setData(cached);
+          setLoading(false);
+        }
       }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [
-    page,
-    search,
-    platformFilter,
-    statusFilter,
-    projectFilter,
-    campaignFilter,
-    formFilter,
-    startDate,
-    endDate,
-    erpFilter,
-    capiFilter,
-  ]);
+
+      setRefreshing(true);
+      try {
+        if (forceRefresh) params.set("refresh", "1");
+        const res = await fetch(`/api/leads?${params.toString()}`);
+        if (res.ok) {
+          const json = (await res.json()) as LeadsApiResponse;
+          writeClientCache(cacheKey, json);
+          setData(json);
+          window.dispatchEvent(new CustomEvent("leadflow:updated"));
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [
+      page,
+      search,
+      platformFilter,
+      statusFilter,
+      projectFilter,
+      campaignFilter,
+      formFilter,
+      startDate,
+      endDate,
+      erpFilter,
+      capiFilter,
+    ]
+  );
 
   useEffect(() => {
-    void loadLeads();
+    void loadLeads(false);
   }, [loadLeads]);
 
   const openLeadDetail = async (leadId: string) => {
@@ -321,7 +341,9 @@ export function LeadDashboardView() {
               : `Lead marked ${displayStatus}.`,
         json.capiError ? "err" : "ok"
       );
-      await loadLeads();
+      clearClientCache("leads:");
+      clearClientCache("reports:");
+      await loadLeads(true);
       if (selectedLead?.id === leadId) {
         await openLeadDetail(leadId);
       }
@@ -362,7 +384,9 @@ export function LeadDashboardView() {
         `Retry (${target}): ${(json.queued ?? []).join(", ") || "completed"}${errNote}`,
         json.errors?.length ? "err" : "ok"
       );
-      await loadLeads();
+      clearClientCache("leads:");
+      clearClientCache("reports:");
+      await loadLeads(true);
       if (selectedLead?.id === lead.id) {
         await openLeadDetail(lead.id);
       }
@@ -416,7 +440,7 @@ export function LeadDashboardView() {
           <button
             type="button"
             disabled={refreshing}
-            onClick={() => void loadLeads()}
+            onClick={() => void loadLeads(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -669,7 +693,7 @@ export function LeadDashboardView() {
         </div>
 
         {loading && !data ? (
-          <SkeletonBlock className="h-80" />
+          <TableSkeleton rows={8} cols={7} />
         ) : (data?.leads ?? []).length === 0 ? (
           <EmptyState
             title="No leads match the current filters"

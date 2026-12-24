@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { LeadStatus } from "@prisma/client";
+import { invalidateAllDashboardCaches } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { enqueueCapiSync } from "@/lib/queues";
 import { pingRedisOnce } from "@/lib/redis";
@@ -125,6 +126,8 @@ export async function PATCH(
       }
     }
   }
+
+  invalidateAllDashboardCaches();
 
   return NextResponse.json({
     lead: result.updatedLead,

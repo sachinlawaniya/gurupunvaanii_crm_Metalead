@@ -18,6 +18,7 @@ import {
 import {
   EmptyState,
   ExceptionBanner,
+  KpiGridSkeleton,
   LeadStatusBadge,
   LeadStatusValue,
   PageHeader,
@@ -25,9 +26,11 @@ import {
   SkeletonBlock,
   SyncStatusBadge,
   SyncStatusValue,
+  TableSkeleton,
   formatRate,
 } from "@/components/leadflow/ui";
 import { HorizontalScrollTable } from "@/components/leadflow/HorizontalScrollTable";
+import { clearClientCache, readClientCache, writeClientCache } from "@/lib/client-cache";
 
 type DatePreset = "ALL" | "TODAY" | "YESTERDAY" | "7D" | "30D";
 
@@ -170,8 +173,15 @@ export default function OverviewPage() {
   }, []);
 
   const loadOverview = useCallback(
-    async (silent = false) => {
-      if (!silent && !data) setInitialLoading(true);
+    async (silent = false, forceRefresh = false) => {
+      const cacheKey = `overview:${datePreset}:${platformFilter || "ALL"}`;
+      const cached = !forceRefresh ? readClientCache<OverviewResponse>(cacheKey, 90_000) : null;
+      if (cached) {
+        setData(cached);
+        setInitialLoading(false);
+      } else if (!silent && !data) {
+        setInitialLoading(true);
+      }
       setRefreshing(true);
       try {
         const now = new Date();
@@ -214,11 +224,15 @@ export default function OverviewPage() {
         if (range.endDate) {
           params.set("endDate", new Date(`${range.endDate}T23:59:59.999`).toISOString());
         }
+        if (forceRefresh) {
+          params.set("refresh", "1");
+        }
 
         const res = await fetch(`/api/leads?${params.toString()}`);
         if (!res.ok) throw new Error(`Failed to fetch overview (${res.status})`);
         const json = (await res.json()) as OverviewResponse;
         setData(json);
+        writeClientCache(cacheKey, json);
         const timeStr = new Date().toLocaleTimeString("en-IN", {
           hour: "2-digit",
           minute: "2-digit",
@@ -229,7 +243,7 @@ export default function OverviewPage() {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to refresh overview";
         setNotice({ type: "error", text: msg });
-        if (data) {
+        if (data || cached) {
           setStaleTimestamp(
             new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
           );
@@ -243,14 +257,14 @@ export default function OverviewPage() {
   );
 
   useEffect(() => {
-    void loadOverview(true);
+    void loadOverview(true, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datePreset, platformFilter]);
 
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
-        void loadOverview(true);
+        void loadOverview(true, false);
       }
     }, 30_000);
     return () => clearInterval(timer);
@@ -279,7 +293,8 @@ export default function OverviewPage() {
             ? `Synced ${added} new lead(s) from Meta.`
             : `Checked ${json.summary?.leadsChecked ?? 0} recent Meta leads — already up to date.`,
       });
-      await loadOverview(true);
+      clearClientCache();
+      await loadOverview(true, true);
     } catch (err) {
       setNotice({
         type: "error",
@@ -326,7 +341,7 @@ export default function OverviewPage() {
             <button
               type="button"
               disabled={refreshing}
-              onClick={() => void loadOverview(false)}
+              onClick={() => void loadOverview(false, true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] transition-colors hover:bg-[#F9F8F6] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -384,12 +399,7 @@ export default function OverviewPage() {
 
       {/* Row 1: 4 Acquisition & Outcome KPI Cards */}
       {initialLoading && !funnel ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SkeletonBlock className="h-32" />
-          <SkeletonBlock className="h-32" />
-          <SkeletonBlock className="h-32" />
-          <SkeletonBlock className="h-32" />
-        </div>
+        <KpiGridSkeleton count={4} />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* KPI 1: Total Leads */}
@@ -664,7 +674,7 @@ export default function OverviewPage() {
 
       {/* Row 3: Latest 10 Leads Preview + View More to Lead Dashboard */}
       {initialLoading && !data ? (
-        <SkeletonBlock className="h-72" />
+        <TableSkeleton rows={6} cols={5} />
       ) : (
         <SectionCard
           title="Latest 10 leads"

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { invalidateAllDashboardCaches } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import {
   deriveCrmStageFromFlags,
@@ -61,6 +62,7 @@ export async function POST(request: NextRequest) {
       isActive: data.isActive,
     });
 
+    invalidateAllDashboardCaches();
     return NextResponse.json({ ok: true, rule });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to save ERP rule";
@@ -74,5 +76,6 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: "id is required" }, { status: 400 });
   }
   await prisma.erpStatusRule.delete({ where: { id } });
+  invalidateAllDashboardCaches();
   return NextResponse.json({ ok: true });
 }

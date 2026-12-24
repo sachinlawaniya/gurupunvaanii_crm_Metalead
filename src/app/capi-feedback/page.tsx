@@ -24,9 +24,9 @@ import {
   LeadStatusValue,
   PageHeader,
   SectionCard,
-  SkeletonBlock,
   SyncStatusBadge,
   SyncStatusValue,
+  TableSkeleton,
 } from "@/components/leadflow/ui";
 import { HorizontalScrollTable } from "@/components/leadflow/HorizontalScrollTable";
 
@@ -853,7 +853,7 @@ export default function CapiFeedbackDashboardPage() {
       </div>
 
       {loading && !data ? (
-        <SkeletonBlock className="h-72" />
+        <TableSkeleton rows={8} cols={6} />
       ) : (
         <>
           {/* TAB 1: FULL LEAD STATUS + CAPI */}

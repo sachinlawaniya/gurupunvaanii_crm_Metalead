@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
+import { getOrSetCache } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { getSessionConnectionId } from "@/lib/session";
 import {
@@ -78,8 +79,15 @@ export async function GET(request: NextRequest) {
     const startDateRaw = searchParams.get("startDate")?.trim() ?? "";
     const endDateRaw = searchParams.get("endDate")?.trim() ?? "";
     const projectFilter = searchParams.get("projectName")?.trim() ?? "";
+    const forceRefresh = searchParams.get("refresh") === "1";
 
     const sessionConnectionId = await getSessionConnectionId();
+    const cacheKey = `reports:${sessionConnectionId ?? "all"}:${startDateRaw || "all"}:${endDateRaw || "all"}:${projectFilter || "all"}`;
+
+    const { data: reportPayload, cached } = await getOrSetCache(
+      cacheKey,
+      60_000,
+      async () => {
 
     const range: Prisma.DateTimeFilter = {};
     const startDate = startDateRaw
@@ -911,7 +919,7 @@ export async function GET(request: NextRequest) {
       })
       .sort((a, b) => b.total - a.total);
 
-    return NextResponse.json({
+    return {
       availableProjects,
       platformComparison: {
         summary: {
@@ -985,7 +993,10 @@ export async function GET(request: NextRequest) {
         grandTotal: leads.length,
       },
       domesticVsNri,
-    });
+    };
+    }, { force: forceRefresh });
+
+    return NextResponse.json({ ...reportPayload, _cached: cached });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to generate reports";
     return NextResponse.json({ error: message }, { status: 500 });

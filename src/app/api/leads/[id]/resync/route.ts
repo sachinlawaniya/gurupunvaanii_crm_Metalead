@@ -5,6 +5,7 @@ import { enqueueCapiSync, enqueueErpSync } from "@/lib/queues";
 import { pingRedisOnce } from "@/lib/redis";
 import { deliverCapiEventForLead } from "@/lib/capi-sync";
 import { deliverErpSyncForLead } from "@/lib/erp-sync";
+import { invalidateAllDashboardCaches } from "@/lib/cache";
 
 const resyncSchema = z.object({
   target: z.enum(["ERP", "CAPI", "BOTH"]).default("BOTH"),
@@ -117,6 +118,8 @@ export async function POST(
       payload: { target, queued, errors },
     },
   });
+
+  invalidateAllDashboardCaches();
 
   return NextResponse.json({ ok: errors.length === 0, queued, errors });
 }

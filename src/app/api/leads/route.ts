@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { LeadStatus, Prisma, SyncStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getSessionConnectionId } from "@/lib/session";
+import { getOrSetCache } from "@/lib/cache";
 import {
   fetchAllWebsiteLeadsSafe,
   NormalizedWebsiteLead,
@@ -28,7 +29,30 @@ function inferLeadProjectName(
 }
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
+  const reqUrl = new URL(request.url);
+  const { searchParams } = reqUrl;
+  const forceRefresh = searchParams.get("refresh") === "1";
+  const cacheParams = new URLSearchParams(searchParams);
+  cacheParams.delete("refresh");
+  cacheParams.sort();
+
+  const sessionConnectionId = await getSessionConnectionId();
+  const cacheKey = `leads-api:${sessionConnectionId ?? "all"}:${cacheParams.toString()}`;
+
+  const { data: payload } = await getOrSetCache(
+    cacheKey,
+    20_000,
+    async () => computeLeadsGetPayload(searchParams, sessionConnectionId),
+    { force: forceRefresh }
+  );
+
+  return NextResponse.json(payload);
+}
+
+async function computeLeadsGetPayload(
+  searchParams: URLSearchParams,
+  sessionConnectionId: string | null
+) {
   const search = searchParams.get("search")?.trim() ?? "";
   const status = searchParams.get("status") as LeadStatus | "" | null;
   const erpSyncStatus = searchParams.get("erpSyncStatus") as SyncStatus | "" | null;
@@ -84,7 +108,6 @@ export async function GET(request: NextRequest) {
   const yesterdayStart = parseValidDate(yesterdayStartRaw) ?? defaultYesterdayStart;
   const yesterdayEnd = parseValidDate(yesterdayEndRaw) ?? defaultYesterdayEnd;
 
-  const sessionConnectionId = await getSessionConnectionId();
   const andFilters: Prisma.LeadWhereInput[] = [];
   const where: Prisma.LeadWhereInput = {};
   if (sessionConnectionId) where.connectionId = sessionConnectionId;
@@ -614,7 +637,7 @@ export async function GET(request: NextRequest) {
     },
   ];
 
-  return NextResponse.json({
+  return {
     leads: pagedLeads,
     pagination: {
       page,
@@ -628,5 +651,5 @@ export async function GET(request: NextRequest) {
     campaignBreakdown,
     formBreakdown,
     websiteWarning: websiteFetch.warning,
-  });
+  };
 }

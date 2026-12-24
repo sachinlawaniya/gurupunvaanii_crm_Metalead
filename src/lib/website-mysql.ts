@@ -1,4 +1,5 @@
 import mysql from "mysql2/promise";
+import { getOrSetCache } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import {
   listErpStatusRulesWithFlags,
@@ -271,37 +272,47 @@ function mapWebsiteRow(row: RawWebsiteLeadRow): NormalizedWebsiteLead {
  * Reads website leads strictly READ-ONLY from `gp_backup_leads` without touching
  * or altering any PHP tables.
  */
-export async function fetchAllWebsiteLeadsSafe(): Promise<{
+export async function fetchAllWebsiteLeadsSafe(options?: {
+  force?: boolean;
+}): Promise<{
   leads: NormalizedWebsiteLead[];
   warning: string | null;
 }> {
   if (!isWebsiteMysqlConfigured()) {
     return { leads: [], warning: null };
   }
-  try {
-    const pool = getWebsiteMysqlPool();
-    const [rows] = await pool.query<mysql.RowDataPacket[]>(
-      `SELECT
-        id, name, phone, email, project_name, comments,
-        channel, api_source, erp_source, erp_sub_source,
-        page_url, utm_source, utm_medium, utm_campaign,
-        submitted_at, client_lead_id, otp_status, otp_last_response,
-        reconciled_in_erp, erp_sync_status, erp_attempts,
-        erp_last_attempt_at, erp_synced_at, erp_last_response,
-        created_at
-      FROM gp_backup_leads
-      ORDER BY id DESC
-      LIMIT 2000`
-    );
-    return {
-      leads: (rows as unknown as RawWebsiteLeadRow[]).map(mapWebsiteRow),
-      warning: null,
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Hostinger MySQL connection failed";
-    logger.warn({ err }, "Read-only fetch from Hostinger gp_backup_leads failed");
-    return { leads: [], warning: msg };
-  }
+  const { data } = await getOrSetCache(
+    "website-mysql:all",
+    60_000,
+    async () => {
+      try {
+        const pool = getWebsiteMysqlPool();
+        const [rows] = await pool.query<mysql.RowDataPacket[]>(
+          `SELECT
+            id, name, phone, email, project_name, comments,
+            channel, api_source, erp_source, erp_sub_source,
+            page_url, utm_source, utm_medium, utm_campaign,
+            submitted_at, client_lead_id, otp_status, otp_last_response,
+            reconciled_in_erp, erp_sync_status, erp_attempts,
+            erp_last_attempt_at, erp_synced_at, erp_last_response,
+            created_at
+          FROM gp_backup_leads
+          ORDER BY id DESC
+          LIMIT 2000`
+        );
+        return {
+          leads: (rows as unknown as RawWebsiteLeadRow[]).map(mapWebsiteRow),
+          warning: null,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Hostinger MySQL connection failed";
+        logger.warn({ err }, "Read-only fetch from Hostinger gp_backup_leads failed");
+        return { leads: [], warning: msg };
+      }
+    },
+    { force: options?.force }
+  );
+  return data;
 }
 
 export async function fetchWebsiteLeadDetailById(prefixedId: string) {

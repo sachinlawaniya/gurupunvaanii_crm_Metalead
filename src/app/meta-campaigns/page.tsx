@@ -21,11 +21,19 @@ import {
   Users,
 } from "lucide-react";
 import {
+  CampaignCardsSkeleton,
+  DonutGridSkeleton,
   EmptyState,
+  KpiGridSkeleton,
   PageHeader,
   SectionCard,
-  SkeletonBlock,
+  TableSkeleton,
 } from "@/components/leadflow/ui";
+import {
+  clearClientCache,
+  readClientCache,
+  writeClientCache,
+} from "@/lib/client-cache";
 import { HorizontalScrollTable } from "@/components/leadflow/HorizontalScrollTable";
 import { CircleChart, getPaletteColor } from "@/components/CircleChart";
 
@@ -179,31 +187,44 @@ export default function MetaCampaignAuditDashboardPage() {
   const [activeTab, setActiveTab] = useState<AuditTabId>("campaigns");
   const [expandedCampIds, setExpandedCampIds] = useState<Record<string, boolean>>({});
 
-  const loadAudit = useCallback(async () => {
-    setRefreshing(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams({
-        days: String(days),
-        status: statusFilter,
-      });
-      if (adAccountId) params.set("adAccountId", adAccountId);
+  const loadAudit = useCallback(
+    async (forceRefresh = false) => {
+      const cacheKey = `meta-audit:${days}:${statusFilter}:${adAccountId || "all"}`;
+      if (!forceRefresh) {
+        const cached = readClientCache<AuditResponse>(cacheKey);
+        if (cached) {
+          setData(cached);
+          setLoading(false);
+        }
+      }
+      setRefreshing(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({
+          days: String(days),
+          status: statusFilter,
+        });
+        if (adAccountId) params.set("adAccountId", adAccountId);
+        if (forceRefresh) params.set("refresh", "1");
 
-      const res = await fetch(`/api/meta/campaign-audit?${params.toString()}`);
-      const json = (await res.json()) as AuditResponse & { error?: string };
-      if (!res.ok) throw new Error(json.error ?? "Failed to load Meta campaign audit");
-      setData(json);
-      window.dispatchEvent(new CustomEvent("leadflow:updated"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load audit");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [days, statusFilter, adAccountId]);
+        const res = await fetch(`/api/meta/campaign-audit?${params.toString()}`);
+        const json = (await res.json()) as AuditResponse & { error?: string };
+        if (!res.ok) throw new Error(json.error ?? "Failed to load Meta campaign audit");
+        writeClientCache(cacheKey, json);
+        setData(json);
+        window.dispatchEvent(new CustomEvent("leadflow:updated"));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load audit");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [days, statusFilter, adAccountId]
+  );
 
   useEffect(() => {
-    void loadAudit();
+    void loadAudit(false);
   }, [loadAudit]);
 
   const handleSyncSpendInsights = async () => {
@@ -221,12 +242,13 @@ export default function MetaCampaignAuditDashboardPage() {
         error?: string;
       };
       if (!res.ok) throw new Error(json.error ?? "Spend sync failed");
+      clearClientCache("meta-audit:");
       setNotice(
         `Synced ${json.summary?.campaignRowsSynced ?? 0} campaign rows & ${
           json.summary?.adRowsSynced ?? 0
         } ad creative rows from Meta.`
       );
-      await loadAudit();
+      await loadAudit(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to sync spend insights");
     } finally {
@@ -305,7 +327,7 @@ export default function MetaCampaignAuditDashboardPage() {
             <button
               type="button"
               disabled={refreshing}
-              onClick={() => void loadAudit()}
+              onClick={() => void loadAudit(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -402,7 +424,16 @@ export default function MetaCampaignAuditDashboardPage() {
       </SectionCard>
 
       {loading && !data ? (
-        <SkeletonBlock className="h-96" />
+        <div className="space-y-6">
+          <KpiGridSkeleton count={5} />
+          <div className="grid gap-5 lg:grid-cols-3">
+            <TableSkeleton rows={4} cols={2} />
+            <TableSkeleton rows={4} cols={2} />
+            <TableSkeleton rows={4} cols={2} />
+          </div>
+          <DonutGridSkeleton count={2} />
+          <CampaignCardsSkeleton count={4} />
+        </div>
       ) : data && summary ? (
         <>
           {/* KPI Summary Strip */}

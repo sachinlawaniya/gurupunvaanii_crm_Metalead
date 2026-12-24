@@ -7,10 +7,11 @@ import {
   EmptyState,
   PageHeader,
   SectionCard,
-  SkeletonBlock,
+  TableSkeleton,
   formatRate,
 } from "@/components/leadflow/ui";
 import { HorizontalScrollTable } from "@/components/leadflow/HorizontalScrollTable";
+import { readClientCache, writeClientCache } from "@/lib/client-cache";
 
 interface CampaignRow {
   campaignId: string;
@@ -68,18 +69,27 @@ export default function CampaignPerformancePage() {
   const [page, setPage] = useState(1);
   const pageSize = 15;
 
-  const loadCampaigns = useCallback(async () => {
+  const loadCampaigns = useCallback(async (forceRefresh = false) => {
+    const cacheKey = `campaign-perf:${datePreset}`;
+    const cached = !forceRefresh ? readClientCache<CampaignRow[]>(cacheKey, 90_000) : null;
+    if (cached) {
+      setRows(cached);
+      setLoading(false);
+    }
     setRefreshing(true);
     try {
       const { startDate, endDate } = buildPresetDates(datePreset);
       const params = new URLSearchParams({ page: "1", limit: "1" });
       if (startDate) params.set("startDate", new Date(`${startDate}T00:00:00`).toISOString());
       if (endDate) params.set("endDate", new Date(`${endDate}T23:59:59.999`).toISOString());
+      if (forceRefresh) params.set("refresh", "1");
 
       const res = await fetch(`/api/leads?${params.toString()}`);
       if (res.ok) {
         const json = (await res.json()) as { campaignBreakdown?: CampaignRow[] };
-        setRows(json.campaignBreakdown ?? []);
+        const nextRows = json.campaignBreakdown ?? [];
+        setRows(nextRows);
+        writeClientCache(cacheKey, nextRows);
         window.dispatchEvent(new CustomEvent("leadflow:updated"));
       }
     } finally {
@@ -89,7 +99,7 @@ export default function CampaignPerformancePage() {
   }, [datePreset]);
 
   useEffect(() => {
-    void loadCampaigns();
+    void loadCampaigns(false);
   }, [loadCampaigns]);
 
   const filteredAndSorted = useMemo(() => {
@@ -143,7 +153,7 @@ export default function CampaignPerformancePage() {
           <button
             type="button"
             disabled={refreshing}
-            onClick={() => void loadCampaigns()}
+            onClick={() => void loadCampaigns(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -199,7 +209,7 @@ export default function CampaignPerformancePage() {
         </div>
 
         {loading ? (
-          <SkeletonBlock className="h-72" />
+          <TableSkeleton rows={8} cols={7} />
         ) : pagedRows.length === 0 ? (
           <EmptyState
             title="No campaigns match these filters"

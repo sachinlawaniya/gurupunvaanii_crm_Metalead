@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { invalidateAllDashboardCaches } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { isErpWebhookKeyRequired, processIncomingErpStatus } from "@/lib/erp-return";
@@ -359,6 +360,8 @@ async function handleErpWebhook(
     },
     "Processed StrategicERP return webhook"
   );
+
+  invalidateAllDashboardCaches();
 
   return NextResponse.json(
     {

@@ -272,6 +272,134 @@ export function SkeletonBlock({ className = "h-24 w-full" }: { className?: strin
   );
 }
 
+export function KpiGridSkeleton({ count = 4 }: { count?: number }) {
+  const colsClass =
+    count === 5
+      ? "grid-cols-2 gap-4 lg:grid-cols-5"
+      : count === 3
+        ? "grid-cols-1 gap-4 sm:grid-cols-3"
+        : "grid-cols-2 gap-4 lg:grid-cols-4";
+  return (
+    <div className={`grid ${colsClass}`} aria-hidden="true">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className="animate-pulse rounded-xl border border-[#E5E0D5] bg-white p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <div className="h-3 w-24 rounded bg-[#EFE9DA]" />
+            <div className="h-4 w-4 rounded bg-[#EFE9DA]" />
+          </div>
+          <div className="h-7 w-20 rounded bg-[#E9E1CF]" />
+          <div className="h-2.5 w-32 rounded bg-[#F4EFE4]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DonutGridSkeleton({ count = 2 }: { count?: number }) {
+  return (
+    <div className="grid gap-5 lg:grid-cols-2" aria-hidden="true">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className="animate-pulse rounded-xl border border-[#E5E0D5] bg-white p-5 space-y-4"
+        >
+          <div className="space-y-1.5">
+            <div className="h-4 w-44 rounded bg-[#EFE9DA]" />
+            <div className="h-3 w-64 rounded bg-[#F4EFE4]" />
+          </div>
+          <div className="flex items-center gap-6 py-2">
+            <div className="h-36 w-36 shrink-0 rounded-full border-[14px] border-[#EFE9DA] bg-[#FAF8F3]" />
+            <div className="flex-1 space-y-2.5">
+              <div className="h-3 w-full rounded bg-[#EFE9DA]" />
+              <div className="h-3 w-5/6 rounded bg-[#F4EFE4]" />
+              <div className="h-3 w-4/6 rounded bg-[#EFE9DA]" />
+              <div className="h-3 w-3/4 rounded bg-[#F4EFE4]" />
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function TableSkeleton({
+  rows = 6,
+  cols = 6,
+  withHeader = true,
+}: {
+  rows?: number;
+  cols?: number;
+  withHeader?: boolean;
+}) {
+  return (
+    <div
+      className="animate-pulse overflow-hidden rounded-xl border border-[#E5E0D5] bg-white"
+      aria-hidden="true"
+    >
+      {withHeader && (
+        <div className="flex items-center justify-between border-b border-[#E5E0D5] bg-[#FAF8F3] px-4 py-3">
+          <div className="h-3.5 w-48 rounded bg-[#E9E1CF]" />
+          <div className="h-3 w-20 rounded bg-[#EFE9DA]" />
+        </div>
+      )}
+      <div className="divide-y divide-[#E5E0D5]">
+        {Array.from({ length: rows }).map((_, rIdx) => (
+          <div key={rIdx} className="grid gap-3 px-4 py-3.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+            {Array.from({ length: cols }).map((__, cIdx) => (
+              <div key={cIdx} className="space-y-1.5">
+                <div
+                  className={`h-3 rounded ${
+                    cIdx === 0 ? "w-5/6 bg-[#E9E1CF]" : "w-3/4 bg-[#EFE9DA]"
+                  }`}
+                />
+                {cIdx < 2 && <div className="h-2.5 w-1/2 rounded bg-[#F4EFE4]" />}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function CampaignCardsSkeleton({ count = 4 }: { count?: number }) {
+  return (
+    <div className="space-y-3" aria-hidden="true">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className="animate-pulse rounded-xl border border-[#E5E0D5] bg-white p-4 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="min-w-[260px] flex-1 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <div className="h-6 w-16 rounded-md bg-[#EFE9DA]" />
+              <div className="h-5 w-20 rounded-full bg-[#E9E1CF]" />
+              <div className="h-5 w-36 rounded-full bg-[#F4EFE4]" />
+            </div>
+            <div className="h-4 w-64 rounded bg-[#E9E1CF]" />
+            <div className="flex gap-2">
+              <div className="h-5 w-24 rounded bg-[#F4EFE4]" />
+              <div className="h-5 w-28 rounded bg-[#F4EFE4]" />
+              <div className="h-5 w-32 rounded bg-[#EFE9DA]" />
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-4 sm:grid-cols-6 shrink-0">
+            {Array.from({ length: 6 }).map((__, mIdx) => (
+              <div key={mIdx} className="space-y-1.5 text-right">
+                <div className="ml-auto h-2.5 w-10 rounded bg-[#F4EFE4]" />
+                <div className="ml-auto h-4 w-12 rounded bg-[#E9E1CF]" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function EmptyState({
   title,
   description,

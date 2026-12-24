@@ -22,6 +22,12 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { CircleChart, getPaletteColor } from "@/components/CircleChart";
+import {
+  DonutGridSkeleton,
+  KpiGridSkeleton,
+  TableSkeleton,
+} from "@/components/leadflow/ui";
+import { readClientCache, writeClientCache } from "@/lib/client-cache";
 
 type ReportTabId =
   | "platform-comparison"
@@ -332,36 +338,51 @@ export default function ReportsPage() {
     }
   };
 
-  const loadReports = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      if (startDate) {
-        params.set("startDate", new Date(`${startDate}T00:00:00`).toISOString());
+  const loadReports = useCallback(
+    async (forceRefresh = false) => {
+      const cacheKey = `reports:${startDate || "all"}:${endDate || "all"}:${projectName || "all"}`;
+      if (!forceRefresh) {
+        const cached = readClientCache<ReportsResponse>(cacheKey);
+        if (cached) {
+          setData(cached);
+          setLoading(false);
+        }
       }
-      if (endDate) {
-        params.set("endDate", new Date(`${endDate}T23:59:59.999`).toISOString());
-      }
-      if (projectName) {
-        params.set("projectName", projectName);
-      }
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (startDate) {
+          params.set("startDate", new Date(`${startDate}T00:00:00`).toISOString());
+        }
+        if (endDate) {
+          params.set("endDate", new Date(`${endDate}T23:59:59.999`).toISOString());
+        }
+        if (projectName) {
+          params.set("projectName", projectName);
+        }
+        if (forceRefresh) {
+          params.set("refresh", "1");
+        }
 
-      const res = await fetch(`/api/reports?${params.toString()}`);
-      const json = (await res.json()) as ReportsResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(json.error ?? "Failed to load reports");
+        const res = await fetch(`/api/reports?${params.toString()}`);
+        const json = (await res.json()) as ReportsResponse & { error?: string };
+        if (!res.ok) {
+          throw new Error(json.error ?? "Failed to load reports");
+        }
+        writeClientCache(cacheKey, json);
+        setData(json);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load reports");
+      } finally {
+        setLoading(false);
       }
-      setData(json);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load reports");
-    } finally {
-      setLoading(false);
-    }
-  }, [startDate, endDate, projectName]);
+    },
+    [startDate, endDate, projectName]
+  );
 
   useEffect(() => {
-    void loadReports();
+    void loadReports(false);
   }, [loadReports]);
 
   const q = search.trim().toLowerCase();
@@ -715,7 +736,7 @@ export default function ReportsPage() {
           <button
             type="button"
             disabled={loading}
-            onClick={() => void loadReports()}
+            onClick={() => void loadReports(true)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -830,8 +851,10 @@ export default function ReportsPage() {
       )}
 
       {loading && !data ? (
-        <div className="rounded-xl border border-[#E5E0D5] bg-white p-12 text-center text-sm text-[#666A6E]">
-          Generating reports from live database...
+        <div className="space-y-6">
+          <KpiGridSkeleton count={4} />
+          <DonutGridSkeleton count={2} />
+          <TableSkeleton rows={6} cols={8} />
         </div>
       ) : !data ? null : presentationMode ? (
         <div className="space-y-6">
