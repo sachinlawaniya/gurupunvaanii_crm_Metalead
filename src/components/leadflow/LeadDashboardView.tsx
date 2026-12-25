@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
+  ArrowLeftRight,
   Mail,
   Phone,
   RefreshCw,
@@ -71,6 +73,26 @@ interface LeadRecord {
   capiEventsSent: number;
   metaCreatedTime: string | null;
   createdAt: string;
+  crossPitch?: {
+    fromProject: string | null;
+    targetProject: string;
+    erpSource: string;
+    erpSourceName: string;
+    erpSourceDescription: string;
+    erpStatus: SyncStatusValue;
+    erpLeadId: string | null;
+    erpError: string | null;
+    crossPitchedAt: string | null;
+  } | null;
+}
+
+interface CrossPitchMappingOption {
+  id: string;
+  targetProject: string;
+  erpSource: string;
+  erpSourceName: string;
+  erpSourceDescription: string;
+  isActive: boolean;
 }
 
 interface LeadDetail extends LeadRecord {
@@ -147,6 +169,13 @@ export function LeadDashboardView() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [selectedLead, setSelectedLead] = useState<LeadDetail | null>(null);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [cpModalOpen, setCpModalOpen] = useState(false);
+  const [cpTargetIds, setCpTargetIds] = useState<string[]>([]);
+  const [cpTargetProject, setCpTargetProject] = useState("");
+  const [cpMappings, setCpMappings] = useState<CrossPitchMappingOption[]>([]);
+  const [cpProjects, setCpProjects] = useState<string[]>([]);
+  const [cpSubmitting, setCpSubmitting] = useState(false);
 
   useEffect(() => {
     try {
@@ -305,6 +334,138 @@ export function LeadDashboardView() {
   useEffect(() => {
     void loadLeads(false);
   }, [loadLeads]);
+
+  const loadCrossPitchOptions = useCallback(async () => {
+    try {
+      const res = await fetch("/api/cross-pitch-mappings");
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        mappings?: CrossPitchMappingOption[];
+        projects?: Array<{ id: string; name: string }>;
+      };
+      setCpMappings(json.mappings ?? []);
+      const projSet = new Set<string>(
+        (json.projects ?? []).map((p) => p.name).filter(Boolean)
+      );
+      for (const m of json.mappings ?? []) {
+        if (m.targetProject) projSet.add(m.targetProject);
+      }
+      setCpProjects(Array.from(projSet).sort((a, b) => a.localeCompare(b)));
+    } catch {
+      // Ignore background fetch failure
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCrossPitchOptions();
+  }, [loadCrossPitchOptions]);
+
+  const openCrossPitchModal = (leadsToPitch: LeadRecord[]) => {
+    if (leadsToPitch.length === 0) return;
+    if (leadsToPitch.length === 1) {
+      const single = leadsToPitch[0];
+      if (single.crossPitch?.crossPitchedAt && single.crossPitch.erpStatus === "SYNCED") {
+        showToast(
+          `Already one-time cross-pitched: yeh lead pehle hi "${single.crossPitch.targetProject}" me bheji ja chuki hai.`,
+          "err"
+        );
+        return;
+      }
+    }
+    void loadCrossPitchOptions();
+    setCpTargetIds(leadsToPitch.map((l) => l.id));
+    setCpTargetProject("");
+    setCpModalOpen(true);
+  };
+
+  const toggleSelectLead = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const visibleLeadIds = (data?.leads ?? []).map((l) => l.id);
+  const allVisibleSelected =
+    visibleLeadIds.length > 0 && visibleLeadIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleLeadIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleLeadIds])));
+    }
+  };
+
+  const handleConfirmCrossPitch = async () => {
+    if (cpTargetIds.length === 0 || !cpTargetProject.trim() || cpSubmitting) return;
+    setCpSubmitting(true);
+    try {
+      const res = await fetch("/api/leads/cross-pitch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          leadIds: cpTargetIds,
+          targetProject: cpTargetProject.trim(),
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        summary?: {
+          total: number;
+          pushed: number;
+          skippedAlreadyCrossPitched: number;
+          skippedSameProject: number;
+          failed: number;
+        };
+        results?: Array<{ status: string; message: string }>;
+      };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Cross-Pitch failed");
+      }
+
+      const s = json.summary;
+      if (s && s.total === 1 && s.skippedAlreadyCrossPitched === 1) {
+        showToast(
+          json.results?.[0]?.message ?? "Already one-time cross-pitched.",
+          "err"
+        );
+      } else if (s && s.total === 1 && s.skippedSameProject === 1) {
+        showToast(
+          json.results?.[0]?.message ?? "Lead already belongs to this project.",
+          "err"
+        );
+      } else if (s) {
+        const parts: string[] = [];
+        if (s.pushed > 0) parts.push(`${s.pushed} cross-pitched to ${cpTargetProject}`);
+        if (s.skippedAlreadyCrossPitched > 0) {
+          parts.push(`${s.skippedAlreadyCrossPitched} skipped (already one-time cross-pitched)`);
+        }
+        if (s.skippedSameProject > 0) {
+          parts.push(`${s.skippedSameProject} skipped (same project)`);
+        }
+        if (s.failed > 0) parts.push(`${s.failed} failed`);
+        showToast(parts.join(" • ") || "Cross-Pitch processed", s.pushed > 0 ? "ok" : "err");
+      }
+
+      setCpModalOpen(false);
+      setSelectedIds([]);
+      clearClientCache("leads:");
+      clearClientCache("cross-pitch-mappings");
+      clearClientCache("reports:");
+      await loadLeads(true);
+      if (selectedLead && cpTargetIds.includes(selectedLead.id)) {
+        await openLeadDetail(selectedLead.id);
+      }
+    } catch (err) {
+      showNoticeModalError(err instanceof Error ? err.message : "Cross-Pitch failed");
+    } finally {
+      setCpSubmitting(false);
+    }
+  };
+
+  const showNoticeModalError = (msg: string) => {
+    showToast(msg, "err");
+  };
 
   const openLeadDetail = async (leadId: string) => {
     const res = await fetch(`/api/leads/${leadId}`);
@@ -507,190 +668,234 @@ export function LeadDashboardView() {
           })}
         </div>
 
-        <div className="mb-4 flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[230px] flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#666A6E]" />
-            <input
-              type="text"
-              value={search}
+        <div className="mb-3 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#666A6E]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setPage(1);
+                  setSearch(e.target.value);
+                }}
+                placeholder="Search name, email, phone, lead ID, campaign..."
+                className="w-full rounded-lg border border-[#E5E0D5] bg-white py-2 pl-9 pr-3 text-sm text-[#2E3133] placeholder-[#666A6E] focus:border-[#D97D16] focus:outline-none"
+              />
+            </div>
+
+            <select
+              aria-label="Filter by project"
+              value={projectFilter}
+              onChange={(e) => {
+                const nextProj = e.target.value;
+                setPage(1);
+                setProjectFilter(nextProj);
+                setCampaignFilter("");
+                setFormFilter("");
+              }}
+              className="max-w-[190px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+            >
+              <option value="">All Projects</option>
+              {(data?.projectBreakdown ?? []).map((p) => (
+                <option key={p.projectName} value={p.projectName}>
+                  {p.projectName} ({p.total})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by campaign"
+              value={campaignFilter}
+              onChange={(e) => {
+                const nextCamp = e.target.value;
+                setPage(1);
+                setCampaignFilter(nextCamp);
+                setFormFilter("");
+              }}
+              className="max-w-[195px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+            >
+              <option value="">
+                {projectFilter
+                  ? `Campaigns (${filteredCampaignOptions.length})`
+                  : "All Campaigns"}
+              </option>
+              {filteredCampaignOptions.map((c) => (
+                <option key={c.campaignId} value={c.campaignId}>
+                  {c.campaignName} ({c.total})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by form"
+              value={formFilter}
               onChange={(e) => {
                 setPage(1);
-                setSearch(e.target.value);
+                setFormFilter(e.target.value);
               }}
-              placeholder="Search name, email, phone, leadgen ID, campaign..."
-              className="w-full rounded-lg border border-[#E5E0D5] bg-white py-2 pl-9 pr-3 text-sm text-[#2E3133] placeholder-[#666A6E] focus:border-[#D97D16] focus:outline-none"
-            />
+              className="max-w-[195px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+            >
+              <option value="">
+                {campaignFilter || projectFilter
+                  ? `Forms (${filteredFormOptions.length})`
+                  : "All Forms"}
+              </option>
+              {filteredFormOptions.map((f) => (
+                <option key={f.formId} value={f.formId}>
+                  {f.formName} ({f.total})
+                </option>
+              ))}
+            </select>
           </div>
 
-          <select
-            aria-label="Filter by platform"
-            value={platformFilter}
-            onChange={(e) => updatePlatformChoice(e.target.value)}
-            className="rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-xs font-bold text-[#7A4409]"
-          >
-            <option value="">All Platforms</option>
-            {(data?.platformBreakdown ?? []).map((pl) => (
-              <option key={pl.platform} value={pl.platform}>
-                {pl.label} ({pl.total})
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by project"
-            value={projectFilter}
-            onChange={(e) => {
-              const nextProj = e.target.value;
-              setPage(1);
-              setProjectFilter(nextProj);
-              setCampaignFilter("");
-              setFormFilter("");
-            }}
-            className="max-w-[200px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
-          >
-            <option value="">All Projects</option>
-            {(data?.projectBreakdown ?? []).map((p) => (
-              <option key={p.projectName} value={p.projectName}>
-                {p.projectName} ({p.total})
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by campaign"
-            value={campaignFilter}
-            onChange={(e) => {
-              const nextCamp = e.target.value;
-              setPage(1);
-              setCampaignFilter(nextCamp);
-              setFormFilter("");
-            }}
-            className="max-w-[215px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
-          >
-            <option value="">
-              {projectFilter ? `Campaigns in Project (${filteredCampaignOptions.length})` : "All Campaigns"}
-            </option>
-            {filteredCampaignOptions.map((c) => (
-              <option key={c.campaignId} value={c.campaignId}>
-                {c.campaignName} ({c.total})
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by form"
-            value={formFilter}
-            onChange={(e) => {
-              setPage(1);
-              setFormFilter(e.target.value);
-            }}
-            className="max-w-[225px] rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
-          >
-            <option value="">
-              {campaignFilter
-                ? `Forms in Campaign (${filteredFormOptions.length})`
-                : projectFilter
-                  ? `Forms in Project (${filteredFormOptions.length})`
-                  : "All Forms"}
-            </option>
-            {filteredFormOptions.map((f) => (
-              <option key={f.formId} value={f.formId}>
-                {f.formName} ({f.total})
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by status"
-            value={statusFilter}
-            onChange={(e) => {
-              setPage(1);
-              setStatusFilter(e.target.value);
-            }}
-            className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
-          >
-            <option value="">All Statuses</option>
-            <option value="RAW">IN PROCESS</option>
-            <option value="QUALIFIED">QUALIFIED</option>
-            <option value="CONVERTED">CONVERTED</option>
-            <option value="DISQUALIFIED">DISQUALIFIED</option>
-          </select>
-
-          <select
-            aria-label="Filter by ERP status"
-            value={erpFilter}
-            onChange={(e) => {
-              setPage(1);
-              setErpFilter(e.target.value);
-            }}
-            className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
-          >
-            <option value="">ERP: All</option>
-            <option value="PENDING">ERP: PENDING</option>
-            <option value="SYNCED">ERP: SYNCED</option>
-            <option value="SKIPPED">ERP: SKIPPED</option>
-            <option value="FAILED">ERP: FAILED</option>
-          </select>
-
-          <select
-            aria-label="Filter by CAPI status"
-            value={capiFilter}
-            onChange={(e) => {
-              setPage(1);
-              setCapiFilter(e.target.value);
-            }}
-            className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
-          >
-            <option value="">CAPI: All</option>
-            <option value="PENDING">CAPI: PENDING</option>
-            <option value="SYNCED">CAPI: SYNCED</option>
-            <option value="FAILED">CAPI: FAILED</option>
-          </select>
-
-          <select
-            aria-label="Date preset"
-            value={datePreset}
-            onChange={(e) =>
-              applyDatePreset(
-                e.target.value as "ALL" | "TODAY" | "YESTERDAY" | "7D" | "30D" | "CUSTOM"
-              )
-            }
-            className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
-          >
-            <option value="ALL">All Dates</option>
-            <option value="TODAY">Today</option>
-            <option value="YESTERDAY">Yesterday</option>
-            <option value="7D">Last 7 Days</option>
-            <option value="30D">Last 30 Days</option>
-            <option value="CUSTOM">Custom Range</option>
-          </select>
-
-          <div className="flex items-center gap-1.5">
-            <input
-              type="date"
-              value={startDate}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
               onChange={(e) => {
                 setPage(1);
-                setDatePreset("CUSTOM");
-                setStartDate(e.target.value);
+                setStatusFilter(e.target.value);
               }}
-              aria-label="From date"
-              className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
-            />
-            <span className="text-xs text-[#666A6E]">to</span>
-            <input
-              type="date"
-              value={endDate}
+              className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs font-semibold text-[#2E3133]"
+            >
+              <option value="">All Statuses</option>
+              <option value="RAW">IN PROGRESS</option>
+              <option value="QUALIFIED">QUALIFIED</option>
+              <option value="CONVERTED">CONVERTED</option>
+              <option value="DISQUALIFIED">DISQUALIFIED</option>
+            </select>
+
+            <select
+              aria-label="Filter by ERP status"
+              value={erpFilter}
               onChange={(e) => {
                 setPage(1);
-                setDatePreset("CUSTOM");
-                setEndDate(e.target.value);
+                setErpFilter(e.target.value);
               }}
-              aria-label="To date"
-              className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
-            />
+              className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs font-semibold text-[#2E3133]"
+            >
+              <option value="">ERP: All</option>
+              <option value="PENDING">ERP: PENDING</option>
+              <option value="SYNCED">ERP: SYNCED</option>
+              <option value="SKIPPED">ERP: SKIPPED</option>
+              <option value="FAILED">ERP: FAILED</option>
+            </select>
+
+            <select
+              aria-label="Filter by CAPI status"
+              value={capiFilter}
+              onChange={(e) => {
+                setPage(1);
+                setCapiFilter(e.target.value);
+              }}
+              className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs font-semibold text-[#2E3133]"
+            >
+              <option value="">CAPI: All</option>
+              <option value="PENDING">CAPI: PENDING</option>
+              <option value="SYNCED">CAPI: SYNCED</option>
+              <option value="FAILED">CAPI: FAILED</option>
+            </select>
+
+            <select
+              aria-label="Date preset"
+              value={datePreset}
+              onChange={(e) =>
+                applyDatePreset(
+                  e.target.value as "ALL" | "TODAY" | "YESTERDAY" | "7D" | "30D" | "CUSTOM"
+                )
+              }
+              className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs font-semibold text-[#2E3133]"
+            >
+              <option value="ALL">All Dates</option>
+              <option value="TODAY">Today</option>
+              <option value="YESTERDAY">Yesterday</option>
+              <option value="7D">Last 7 Days</option>
+              <option value="30D">Last 30 Days</option>
+              <option value="CUSTOM">Custom Range</option>
+            </select>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  setPage(1);
+                  setDatePreset("CUSTOM");
+                  setStartDate(e.target.value);
+                }}
+                aria-label="From date"
+                className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
+              />
+              <span className="text-xs text-[#666A6E]">to</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                  setPage(1);
+                  setDatePreset("CUSTOM");
+                  setEndDate(e.target.value);
+                }}
+                aria-label="To date"
+                className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-xs text-[#2E3133]"
+              />
+            </div>
+
+            {(search ||
+              platformFilter ||
+              projectFilter ||
+              campaignFilter ||
+              formFilter ||
+              statusFilter ||
+              erpFilter ||
+              capiFilter ||
+              datePreset !== "ALL") && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] px-2.5 py-1.5 text-xs font-semibold text-[#666A6E] hover:text-[#2E3133]"
+              >
+                <X className="h-3.5 w-3.5" />
+                Reset
+              </button>
+            )}
           </div>
         </div>
+
+        {selectedIds.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F0CFA3] bg-[#FFF5E8] px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2 font-semibold text-[#7A4409]">
+              <ArrowLeftRight className="h-4 w-4 text-[#D97D16]" />
+              <span>{selectedIds.length} lead(s) selected for Cross-Pitch</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const picked = (data?.leads ?? []).filter((l) => selectedIds.includes(l.id));
+                  if (picked.length === 0) {
+                    setCpTargetIds(selectedIds);
+                    setCpTargetProject("");
+                    setCpModalOpen(true);
+                    return;
+                  }
+                  openCrossPitchModal(picked);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3 py-1.5 font-semibold text-white hover:bg-[#B8660C]"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                Cross-Pitch Selected ({selectedIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 font-semibold text-[#666A6E] hover:text-[#2E3133]"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
 
         {loading && !data ? (
           <TableSkeleton rows={8} cols={7} />
@@ -704,25 +909,47 @@ export function LeadDashboardView() {
         ) : (
           <HorizontalScrollTable
             watchKey={data?.leads.length ?? 0}
-            rightHint="More columns on right (ERP Sync, CAPI Sync & Actions)"
+            rightHint="Scroll right if needed on narrow screens"
           >
-            <table className="w-full min-w-[1160px] text-left text-[13px]">
-              <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-xs font-semibold uppercase tracking-wide text-[#666A6E]">
+            <table className="w-full min-w-[890px] text-left text-[13px]">
+              <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-[11px] font-semibold uppercase tracking-wide text-[#666A6E]">
                 <tr>
-                  <th className="px-3 py-3">Date / Time</th>
-                  <th className="px-3 py-3">Name &amp; ID</th>
-                  <th className="px-3 py-3">Contact</th>
-                  <th className="px-3 py-3">Campaign / Source</th>
-                  <th className="px-3 py-3">Status</th>
-                  <th className="px-3 py-3">ERP Sync</th>
-                  <th className="px-3 py-3">CAPI Sync</th>
-                  <th className="px-3 py-3 text-right">Actions</th>
+                  <th className="w-8 px-2.5 py-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible leads"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      className="h-4 w-4 rounded border-[#D4CBB8] accent-[#D97D16]"
+                    />
+                  </th>
+                  <th className="px-2.5 py-2.5">Date</th>
+                  <th className="px-2.5 py-2.5">Lead</th>
+                  <th className="px-2.5 py-2.5">Phone</th>
+                  <th className="px-2.5 py-2.5">Campaign / Project</th>
+                  <th className="px-2.5 py-2.5">Status</th>
+                  <th className="px-2.5 py-2.5">ERP / CAPI Sync</th>
+                  <th className="px-2.5 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E0D5]">
                 {data?.leads.map((lead) => (
-                  <tr key={lead.id} className="hover:bg-[#FAF8F3]">
-                    <td className="whitespace-nowrap px-3 py-3 text-xs text-[#2E3133]">
+                  <tr
+                    key={lead.id}
+                    className={`hover:bg-[#FAF8F3] ${
+                      selectedIds.includes(lead.id) ? "bg-[#FFF9F0]" : ""
+                    }`}
+                  >
+                    <td className="px-2.5 py-2.5 align-middle">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${lead.name ?? lead.leadgenId}`}
+                        checked={selectedIds.includes(lead.id)}
+                        onChange={() => toggleSelectLead(lead.id)}
+                        className="h-4 w-4 rounded border-[#D4CBB8] accent-[#D97D16]"
+                      />
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-2.5 text-xs text-[#2E3133]">
                       {(() => {
                         const dt = new Date(lead.metaCreatedTime ?? lead.createdAt);
                         return (
@@ -731,7 +958,6 @@ export function LeadDashboardView() {
                               {dt.toLocaleDateString("en-IN", {
                                 day: "2-digit",
                                 month: "short",
-                                year: "numeric",
                               })}
                             </div>
                             <div className="text-[11px] text-[#666A6E] tabular-nums">
@@ -744,122 +970,186 @@ export function LeadDashboardView() {
                         );
                       })()}
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="w-[190px] max-w-[190px] overflow-hidden px-2.5 py-2.5">
                       <button
                         type="button"
                         onClick={() => void openLeadDetail(lead.id)}
-                        className="group flex items-center gap-2.5 text-left"
+                        className="group flex w-full max-w-full min-w-0 items-start gap-2 text-left"
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#FFF5E8] text-[11px] font-bold text-[#B8660C] transition-colors group-hover:bg-[#D97D16] group-hover:text-white">
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FFF5E8] text-[10px] font-bold text-[#B8660C] transition-colors group-hover:bg-[#D97D16] group-hover:text-white">
                           {getInitials(lead.name)}
                         </span>
-                        <div>
-                          <div className="font-semibold text-[#2E3133] group-hover:text-[#D97D16]">
+                        <div className="min-w-0 flex-1">
+                          <div className="break-words text-[13px] font-semibold leading-snug text-[#2E3133] group-hover:text-[#D97D16]">
                             {lead.name ?? "Unnamed Lead"}
                           </div>
-                          <div className="font-mono text-[11px] text-[#666A6E]">
+                          <div
+                            className="mt-0.5 break-all font-mono text-[10px] leading-tight text-[#666A6E]"
+                            title={lead.leadgenId}
+                          >
                             {lead.leadgenId}
                           </div>
                         </div>
                       </button>
                     </td>
-                    <td className="px-3 py-3 text-xs text-[#2E3133]">
-                      <div className="font-mono">{lead.phone ?? lead.phone10Digit ?? "—"}</div>
-                      <div className="text-[#666A6E]">{lead.email ?? "—"}</div>
+                    <td className="whitespace-nowrap px-2.5 py-2.5 text-xs text-[#2E3133]">
+                      <div className="font-mono font-medium">
+                        {lead.phone ?? lead.phone10Digit ?? "—"}
+                      </div>
                     </td>
-                    <td className="px-3 py-3 text-xs text-[#2E3133]">
-                      <div className="flex items-center gap-1.5">
+                    <td className="max-w-[205px] overflow-hidden px-2.5 py-2.5 text-xs text-[#2E3133]">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         <span
-                          className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlatformPillClass(
+                          className={`inline-flex shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${getPlatformPillClass(
                             lead.platform
                           )}`}
                         >
-                          {lead.platformLabel ??
-                            (lead.platform ? lead.platform.toUpperCase() : "META")}
+                          {lead.platform?.toLowerCase() === "ig"
+                            ? "IG"
+                            : lead.platform?.toLowerCase() === "fb"
+                              ? "FB"
+                              : lead.platform === "SEO"
+                                ? "SEO"
+                                : lead.platform === "GOOGLE_ADS"
+                                  ? "G-Ads"
+                                  : lead.platform === "META_WEBSITE"
+                                    ? "Meta Web"
+                                    : "META"}
                         </span>
-                        <div className="max-w-[180px] truncate font-semibold text-[#2E3133]">
+                        <span
+                          className="truncate font-semibold text-[#2E3133]"
+                          title={lead.campaignName ?? lead.formId ?? undefined}
+                        >
                           {lead.campaignName ?? lead.formId ?? "—"}
-                        </div>
+                        </span>
                       </div>
                       {(lead.mappedProjectName || lead.mappedFormName) && (
-                        <div className="mt-0.5 max-w-[240px] truncate text-[11px] font-medium text-[#B8660C]">
-                          {[lead.mappedProjectName, lead.mappedFormName].filter(Boolean).join(" • ")}
+                        <div
+                          className="mt-0.5 truncate text-[11px] font-medium text-[#B8660C]"
+                          title={[lead.mappedProjectName, lead.mappedFormName]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        >
+                          {lead.mappedProjectName ?? lead.mappedFormName}
                         </div>
                       )}
-                      <div className="text-[#666A6E]">
-                        {lead.city ?? lead.source}
-                      </div>
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="px-2.5 py-2.5">
                       <LeadStatusBadge status={lead.status} />
                       {(lead.erpAnalysisParam || lead.erpStatus) && (
-                        <div className="mt-1 max-w-[170px] truncate text-[11px] font-medium text-[#666A6E]" title={lead.erpStatus ?? lead.erpAnalysisParam ?? undefined}>
+                        <div
+                          className="mt-1 max-w-[120px] truncate text-[11px] font-medium text-[#666A6E]"
+                          title={lead.erpStatus ?? lead.erpAnalysisParam ?? undefined}
+                        >
                           {lead.erpAnalysisParam ?? lead.erpStatus}
                         </div>
                       )}
                     </td>
-                    <td className="px-3 py-3">
-                      <SyncStatusBadge
-                        status={lead.erpSyncStatus}
-                        inDlq={lead.erpInDlq}
-                        error={lead.erpLastError}
-                      />
-                    </td>
-                    <td className="px-3 py-3">
-                      <SyncStatusBadge
-                        status={lead.capiSyncStatus}
-                        inDlq={lead.capiInDlq}
-                        error={lead.capiLastError}
-                      />
-                    </td>
-                    <td className="px-3 py-3 text-right">
-                      {lead.recordOrigin === "WEBSITE_MYSQL" ? (
-                        <button
-                          type="button"
-                          onClick={() => void openLeadDetail(lead.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1 text-xs font-semibold text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
-                        >
-                          View Details
-                        </button>
-                      ) : (
-                        <div className="inline-flex items-center gap-1.5">
-                          {lead.status === "RAW" && (
-                            <button
-                              type="button"
-                              disabled={busyId === lead.id}
-                              onClick={() => void handleUpdateStatus(lead.id, "QUALIFIED")}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#D97D16] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                    <td className="px-2.5 py-2.5">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-8 shrink-0 text-[10px] font-bold uppercase text-[#666A6E]">
+                            ERP
+                          </span>
+                          <SyncStatusBadge
+                            status={lead.erpSyncStatus}
+                            inDlq={lead.erpInDlq}
+                            error={lead.erpLastError}
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-8 shrink-0 text-[10px] font-bold uppercase text-[#666A6E]">
+                            CAPI
+                          </span>
+                          <SyncStatusBadge
+                            status={lead.capiSyncStatus}
+                            inDlq={lead.capiInDlq}
+                            error={lead.capiLastError}
+                          />
+                        </div>
+                        {lead.crossPitch?.crossPitchedAt &&
+                          lead.crossPitch.erpStatus === "SYNCED" && (
+                            <div
+                              className="inline-flex w-fit items-center gap-1 rounded-full border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 text-[10px] font-bold text-[#B8660C]"
+                              title={`Cross-Pitched to ${lead.crossPitch.targetProject}`}
                             >
-                              <Sparkles className="h-3 w-3" />
-                              Qualify
-                            </button>
+                              <ArrowLeftRight className="h-2.5 w-2.5" />
+                              CP → {lead.crossPitch.targetProject.replace(/^Guru Punvaanii\s+/i, "")}
+                            </div>
                           )}
-                          {lead.status === "QUALIFIED" && (
-                            <button
-                              type="button"
-                              disabled={busyId === lead.id}
-                              onClick={() => void handleUpdateStatus(lead.id, "CONVERTED")}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#059669] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
-                            >
-                              Convert
-                            </button>
-                          )}
-                          {(lead.erpSyncStatus === "FAILED" ||
-                            lead.capiSyncStatus === "FAILED" ||
-                            lead.erpInDlq ||
-                            lead.capiInDlq) && (
+                      </div>
+                    </td>
+                    <td className="px-2.5 py-2.5 text-right">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                        {lead.crossPitch?.crossPitchedAt &&
+                        lead.crossPitch.erpStatus === "SYNCED" ? (
+                          <button
+                            type="button"
+                            onClick={() => openCrossPitchModal([lead])}
+                            className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-1 text-[11px] font-semibold text-[#059669]"
+                            title="Already one-time cross-pitched"
+                          >
+                            <ArrowLeftRight className="h-3 w-3" />
+                            Cross-Pitched
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openCrossPitchModal([lead])}
+                            className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-1 text-[11px] font-semibold text-[#B8660C] hover:bg-[#FDE6C4]"
+                          >
+                            <ArrowLeftRight className="h-3 w-3" />
+                            Cross-Pitch
+                          </button>
+                        )}
+                        {lead.recordOrigin === "WEBSITE_MYSQL" ? (
+                          <button
+                            type="button"
+                            onClick={() => void openLeadDetail(lead.id)}
+                            className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-[#E5E0D5] bg-white px-2 py-1 text-[11px] font-semibold text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+                          >
+                            Details
+                          </button>
+                        ) : (
+                          <>
+                            {lead.status === "RAW" && (
+                              <button
+                                type="button"
+                                disabled={busyId === lead.id}
+                                onClick={() => void handleUpdateStatus(lead.id, "QUALIFIED")}
+                                className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg bg-[#D97D16] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                Qualify
+                              </button>
+                            )}
+                            {lead.status === "QUALIFIED" && (
+                              <button
+                                type="button"
+                                disabled={busyId === lead.id}
+                                onClick={() => void handleUpdateStatus(lead.id, "CONVERTED")}
+                                className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg bg-[#059669] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
+                              >
+                                Convert
+                              </button>
+                            )}
+                            {(lead.erpSyncStatus === "FAILED" ||
+                              lead.capiSyncStatus === "FAILED" ||
+                              lead.erpInDlq ||
+                              lead.capiInDlq) && (
                               <button
                                 type="button"
                                 disabled={busyId === lead.id}
                                 onClick={() => void handleResync(lead, false)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1 text-xs font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:opacity-50"
+                                className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-1 text-[11px] font-semibold text-[#B8660C] hover:bg-[#FDE6C4] disabled:opacity-50"
                               >
                                 <RefreshCw className="h-3 w-3" />
                                 Retry
                               </button>
                             )}
-                        </div>
-                      )}
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1028,6 +1318,52 @@ export function LeadDashboardView() {
                 </div>
               </div>
 
+              {selectedLead.crossPitch && (
+                <div className="rounded-xl border border-[#F0CFA3] bg-[#FFF5E8] p-4 text-xs text-[#2E3133]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold uppercase tracking-wider text-[#B8660C]">
+                      Cross-Pitch Status (Dashboard Only)
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        selectedLead.crossPitch.erpStatus === "SYNCED"
+                          ? "bg-[#ECFDF5] text-[#059669]"
+                          : "bg-[#FFF1F2] text-[#E11D48]"
+                      }`}
+                    >
+                      {selectedLead.crossPitch.erpStatus}
+                    </span>
+                  </div>
+                  <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                    <div>
+                      <span className="text-[#666A6E]">From Project:</span>{" "}
+                      <span className="font-semibold">
+                        {selectedLead.crossPitch.fromProject ?? "—"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#666A6E]">Sent To Project:</span>{" "}
+                      <span className="font-semibold text-[#B8660C]">
+                        {selectedLead.crossPitch.targetProject}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#666A6E]">ERP Source:</span>{" "}
+                      <span className="font-semibold">{selectedLead.crossPitch.erpSource}</span>
+                    </div>
+                    <div>
+                      <span className="text-[#666A6E]">Source Name:</span>{" "}
+                      <span className="font-mono">{selectedLead.crossPitch.erpSourceName}</span>
+                    </div>
+                  </div>
+                  {selectedLead.crossPitch.erpError && (
+                    <div className="mt-2 text-[#E11D48]">
+                      Error: {selectedLead.crossPitch.erpError}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {(selectedLead.erpLastError || selectedLead.capiLastError) && (
                 <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5 text-xs text-[#E11D48] space-y-1">
                   {selectedLead.erpLastError && (
@@ -1097,6 +1433,155 @@ export function LeadDashboardView() {
           </div>
         </div>
       )}
+      {/* Cross-Pitch Modal */}
+      {cpModalOpen && (() => {
+        const selectedMapping = cpMappings.find(
+          (m) => m.targetProject.toLowerCase() === cpTargetProject.trim().toLowerCase()
+        );
+        const modalLeads = (data?.leads ?? []).filter((l) => cpTargetIds.includes(l.id));
+        const alreadyPitchedCount = modalLeads.filter(
+          (l) => l.crossPitch?.crossPitchedAt && l.crossPitch.erpStatus === "SYNCED"
+        ).length;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2E3133]/40 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-lg rounded-2xl border border-[#E5E0D5] bg-white p-6 shadow-2xl">
+              <div className="flex items-start justify-between border-b border-[#E5E0D5] pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-[#2E3133]">
+                    Cross-Pitch to Another Project
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#666A6E]">
+                    {cpTargetIds.length} lead(s) selected • One-time ERP push using Target Project
+                    Cross-Pitch Mapping
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCpModalOpen(false)}
+                  className="rounded-lg p-1 text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#2E3133]">
+                    Select Target Project <span className="text-[#E11D48]">*</span>
+                  </label>
+                  <select
+                    value={cpTargetProject}
+                    onChange={(e) => setCpTargetProject(e.target.value)}
+                    className="w-full rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-sm text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+                  >
+                    <option value="">Choose Target Project...</option>
+                    {cpProjects.map((proj) => {
+                      const hasMapping = cpMappings.some(
+                        (m) =>
+                          m.isActive &&
+                          m.targetProject.toLowerCase() === proj.toLowerCase()
+                      );
+                      return (
+                        <option key={proj} value={proj}>
+                          {proj}
+                          {hasMapping ? " ✓ (Mapping Ready)" : " (No Mapping Set)"}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {cpTargetProject && !selectedMapping && (
+                  <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3 text-xs text-[#E11D48]">
+                    <div>
+                      <strong>No Cross-Pitch Mapping found</strong> for &ldquo;{cpTargetProject}
+                      &rdquo;.
+                    </div>
+                    <Link
+                      href="/form-mapping?tab=cross-pitch"
+                      className="mt-1 inline-block font-semibold underline"
+                    >
+                      Open Cross-Pitch Mapping tab to configure →
+                    </Link>
+                  </div>
+                )}
+
+                {selectedMapping && !selectedMapping.isActive && (
+                  <div className="rounded-xl border border-[#F0CFA3] bg-[#FFF5E8] p-3 text-xs text-[#B8660C]">
+                    Mapping for &ldquo;{selectedMapping.targetProject}&rdquo; is currently Paused.
+                    Activate it in Cross-Pitch Mapping first.
+                  </div>
+                )}
+
+                {selectedMapping && selectedMapping.isActive && (
+                  <div className="rounded-xl border border-[#E5E0D5] bg-[#FAF8F3] p-3.5 text-xs space-y-1.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#B8660C]">
+                      StrategicERP Mapping Preview
+                    </div>
+                    <div>
+                      <span className="text-[#666A6E]">Target Project (15730):</span>{" "}
+                      <span className="font-semibold text-[#2E3133]">
+                        {selectedMapping.targetProject}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#666A6E]">ERP Source (31228):</span>{" "}
+                      <span className="font-semibold text-[#2E3133]">
+                        {selectedMapping.erpSource}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#666A6E]">ERP Source Name (31229):</span>{" "}
+                      <span className="font-mono font-semibold text-[#2E3133]">
+                        {selectedMapping.erpSourceName}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#666A6E]">ERP Source Desc (31230):</span>{" "}
+                      <span className="font-mono text-[#2E3133]">
+                        {selectedMapping.erpSourceDescription || "—"}
+                      </span>
+                    </div>
+                    <div className="pt-1 text-[11px] text-[#666A6E]">
+                      Original project details stay only in LeadFlow dashboard — ERP receives clean
+                      customer info without prior project tags.
+                    </div>
+                  </div>
+                )}
+
+                {alreadyPitchedCount > 0 && (
+                  <div className="rounded-xl border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-xs font-medium text-[#B8660C]">
+                    {alreadyPitchedCount} selected lead(s) already one-time cross-pitched — woh
+                    automatically skip ho jayengi.
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#E5E0D5] pt-4">
+                <button
+                  type="button"
+                  onClick={() => setCpModalOpen(false)}
+                  className="rounded-lg border border-[#E5E0D5] bg-white px-4 py-2 text-xs font-semibold text-[#666A6E] hover:bg-[#FAF8F3]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    cpSubmitting || !selectedMapping || !selectedMapping.isActive
+                  }
+                  onClick={() => void handleConfirmCrossPitch()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  {cpSubmitting ? "Pushing to ERP..." : "Confirm Cross-Pitch to ERP"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

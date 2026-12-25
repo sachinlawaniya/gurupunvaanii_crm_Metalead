@@ -220,7 +220,34 @@ export function parseTargetingSummary(t?: RawTargeting) {
   };
 }
 
+export function classifyCampaignType(
+  name: string,
+  objective?: string | null
+): "BOOSTED" | "LEAD_AD" {
+  const obj = (objective ?? "").toUpperCase();
+  const boostObjectives = new Set([
+    "POST_ENGAGEMENT",
+    "OUTCOME_ENGAGEMENT",
+    "OUTCOME_AWARENESS",
+    "REACH",
+    "VIDEO_VIEWS",
+    "PAGE_LIKES",
+    "EVENT_RESPONSES",
+    "OUTCOME_TRAFFIC",
+    "LINK_CLICKS",
+    "BRAND_AWARENESS",
+  ]);
+  if (/^(instagram post:|boosted post:|boosted reel:|post:)/i.test(name.trim())) {
+    return "BOOSTED";
+  }
+  if (boostObjectives.has(obj)) {
+    return "BOOSTED";
+  }
+  return "LEAD_AD";
+}
+
 export function evaluateCampaignOptimization(input: {
+  campaignType: "BOOSTED" | "LEAD_AD";
   effectiveStatus: string;
   spend: number;
   impressions: number;
@@ -250,7 +277,7 @@ export function evaluateCampaignOptimization(input: {
       status: "PAUSED_OR_IDLE" as const,
       label: "Active • Learning (₹0 Spend)",
       reasons: ["Recently launched or no spend recorded yet — sync spend insights."],
-      suggestedAction: "Wait for spend/delivery or click Sync Spend",
+      suggestedAction: "Wait for spend/delivery or click Sync Live Spend",
       ctr,
       cpl,
     };
@@ -258,6 +285,46 @@ export function evaluateCampaignOptimization(input: {
 
   const reasons: string[] = [];
   const actions: string[] = [];
+
+  if (input.campaignType === "BOOSTED") {
+    if (input.frequency >= 3.0) {
+      reasons.push(`High Frequency (${input.frequency.toFixed(1)}x) — audience saturation`);
+      actions.push("Rotate boosted post/reel or widen location radius");
+    }
+    if (input.impressions >= 2000 && ctr < 0.6) {
+      reasons.push(`Low CTR (${ctr}%) — weak engagement hook`);
+      actions.push("Boost a higher-performing reel or refresh cover/caption");
+    }
+
+    if (reasons.length > 0) {
+      return {
+        status: "NEEDS_OPTIMIZATION" as const,
+        label: "Needs Optimization",
+        reasons,
+        suggestedAction: actions[0] ?? "Refresh boosted creative or adjust audience",
+        ctr,
+        cpl,
+      };
+    }
+
+    const boostPositives: string[] = [];
+    if (input.impressions > 0) {
+      boostPositives.push(`${input.impressions.toLocaleString("en-IN")} impressions`);
+    }
+    if (input.clicks > 0) boostPositives.push(`${input.clicks} clicks`);
+    if (ctr > 0) boostPositives.push(`CTR ${ctr}%`);
+    return {
+      status: "HEALTHY" as const,
+      label: "Healthy Boost — Good Engagement",
+      reasons:
+        boostPositives.length > 0
+          ? boostPositives
+          : ["Boosted post delivering within healthy range"],
+      suggestedAction: "Keep boosting or promote top post into a Lead Ad",
+      ctr,
+      cpl,
+    };
+  }
 
   if (input.spend >= 1200 && input.totalLeads === 0) {
     reasons.push(`Spent ₹${Math.round(input.spend).toLocaleString("en-IN")} with 0 leads`);
@@ -672,7 +739,9 @@ export async function buildMetaCampaignAudit(options: {
       const qualifiedTotal = (crm?.qualified ?? 0) + (crm?.converted ?? 0);
       const disqualified = crm?.disqualified ?? 0;
 
+      const campaignType = classifyCampaignType(c.name, c.objective);
       const optimization = evaluateCampaignOptimization({
+        campaignType,
         effectiveStatus: c.effective_status,
         spend,
         impressions,
@@ -699,6 +768,7 @@ export async function buildMetaCampaignAudit(options: {
       return {
         id: c.id,
         name: c.name,
+        campaignType,
         adAccountId: c.adAccountId,
         adAccountName: c.adAccountName,
         effectiveStatus: c.effective_status,
@@ -833,6 +903,8 @@ export async function buildMetaCampaignAudit(options: {
     totalCampaigns: campaigns.length,
     activeCampaigns: campaigns.filter((c) => c.effectiveStatus === "ACTIVE").length,
     pausedCampaigns: campaigns.filter((c) => c.effectiveStatus !== "ACTIVE").length,
+    leadCampaigns: campaigns.filter((c) => c.campaignType === "LEAD_AD").length,
+    boostedCampaigns: campaigns.filter((c) => c.campaignType === "BOOSTED").length,
     needsOptimizationCount: campaigns.filter(
       (c) => c.optimization.status === "NEEDS_OPTIMIZATION"
     ).length,

@@ -416,3 +416,311 @@ export async function deliverErpSyncForLead(params: {
     clearTimeout(timeout);
   }
 }
+
+/**
+ * Builds clean customer comments for Cross-Pitch pushes WITHOUT any mention of
+ * the previous project, previous campaign, or "Cross-Pitched from ..." tags.
+ */
+export function buildCrossPitchErpComments(lead: {
+  customFields?: unknown;
+}): string {
+  const parts: string[] = [];
+  if (
+    lead.customFields &&
+    typeof lead.customFields === "object" &&
+    !Array.isArray(lead.customFields)
+  ) {
+    for (const [k, v] of Object.entries(lead.customFields as Record<string, unknown>)) {
+      if (k === "comments" || k === "pageUrl" || k === "utmSource" || k === "utmMedium" || k === "utmCampaign" || k === "otpStatus") {
+        continue;
+      }
+      if (v !== null && v !== undefined && String(v).trim() !== "") {
+        const cleanKey = k.replace(/^_+|_+$/g, "").replace(/_/g, " ");
+        const cleanVal = String(v).replace(/_/g, " ").trim();
+        parts.push(`${cleanKey}: ${cleanVal}`);
+      }
+    }
+  }
+  return parts.join(" | ").slice(0, 900);
+}
+
+export function buildStrategicErpCrossPitchUrl(
+  baseEndpoint: string,
+  lead: {
+    name?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    phone10Digit?: string | null;
+    city?: string | null;
+    platform?: string | null;
+    customFields?: unknown;
+  },
+  mapping: {
+    targetProject: string;
+    erpSource: string;
+    erpSourceName: string;
+    erpSourceDescription: string;
+  }
+): string {
+  const baseUrl = baseEndpoint.split("?")[0] || DEFAULT_STRATEGIC_ERP_URL;
+  const { mobile10, countryCode } = extractMobileAndCountryCode(
+    lead.phone,
+    lead.phone10Digit
+  );
+  const istDateTime = formatIstErpDateTime(new Date());
+  const comments = buildCrossPitchErpComments(lead);
+  const rawPlatform = lead.platform?.trim().toLowerCase() ?? "";
+  const clickSource = rawPlatform === "ig" ? "ig" : rawPlatform === "fb" ? "fb" : "";
+
+  const params = new URLSearchParams({
+    actn: "SaveData",
+    id: "873",
+    globalvar: "0",
+    cloudcode: "gurupunvaanii",
+    idselected: "0",
+    idhidden: "0",
+    mobileform: "yes",
+    field15715: mobile10,
+    field30754: "",
+    field34785: lead.city ?? "",
+    field33937: lead.email ?? "",
+    field15716: comments,
+    field31228: mapping.erpSource,
+    field31229: mapping.erpSourceName,
+    field31230: mapping.erpSourceDescription,
+    field15713: lead.name ?? "",
+    state: "852",
+    field15800: istDateTime,
+    field31227: istDateTime,
+    field15730: mapping.targetProject,
+    field37710: countryCode,
+    field65189: clickSource,
+  });
+
+  const query = params.toString().replace(/\+/g, "%20");
+  return `${baseUrl}?editids=${STRATEGIC_ERP_EDIT_IDS}&${query}`;
+}
+
+export function parseStrategicErpExplicitSuccess(text: string): boolean | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.replace(/\\"/g, '"');
+  const match = normalized.match(/"?Success"?\s*:\s*(true|false)/i);
+  if (match) return match[1].toLowerCase() === "true";
+  if (/new lead added successfully|thanks for the information/i.test(normalized)) {
+    return true;
+  }
+  return null;
+}
+
+/**
+ * Sends a single lead to StrategicERP using Cross-Pitch target project mapping.
+ * Strictly avoids sending original project/campaign info to ERP while keeping
+ * full cross-pitch origin & history locally in LeadFlow.
+ */
+export async function deliverCrossPitchToErp(params: {
+  leadKey: string;
+  leadgenId: string;
+  recordOrigin: "META_CRM" | "WEBSITE_MYSQL";
+  leadData: {
+    name?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    phone10Digit?: string | null;
+    city?: string | null;
+    platform?: string | null;
+    customFields?: unknown;
+  };
+  fromProject: string;
+  mapping: {
+    targetProject: string;
+    erpSource: string;
+    erpSourceName: string;
+    erpSourceDescription: string;
+  };
+}): Promise<{
+  status: "SYNCED" | "FAILED";
+  erpLeadId?: string | null;
+  error?: string;
+}> {
+  const { leadKey, leadgenId, recordOrigin, leadData, fromProject, mapping } = params;
+  const env = getEnv();
+
+  const endpoint =
+    env.ERP_SYNC_ENDPOINT && !env.ERP_SYNC_ENDPOINT.includes("erp.example.com")
+      ? env.ERP_SYNC_ENDPOINT
+      : DEFAULT_STRATEGIC_ERP_URL;
+
+  const isStrategicErp =
+    endpoint.includes("strategicerpcloud.com") || endpoint.includes("SaveFormField.do");
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), env.ERP_SYNC_TIMEOUT_MS);
+
+  try {
+    let res: Response;
+    if (isStrategicErp) {
+      const targetUrl = buildStrategicErpCrossPitchUrl(endpoint, leadData, mapping);
+      res = await fetch(targetUrl, {
+        method: "GET",
+        signal: controller.signal,
+      });
+    } else {
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(env.ERP_API_KEY ? { Authorization: `Bearer ${env.ERP_API_KEY}` } : {}),
+          "X-Idempotency-Key": `cp-${leadKey}-${mapping.targetProject}`,
+        },
+        body: JSON.stringify({
+          name: leadData.name,
+          email: leadData.email,
+          phone: leadData.phone,
+          phone_10_digit: leadData.phone10Digit,
+          city: leadData.city,
+          project_name: mapping.targetProject,
+          erp_source: mapping.erpSource,
+          erp_source_name: mapping.erpSourceName,
+          erp_source_description: mapping.erpSourceDescription,
+        }),
+        signal: controller.signal,
+      });
+    }
+
+    const text = await res.text();
+    let parsed: { id?: string; lead_id?: string; erp_lead_id?: string } = {};
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      // Non-JSON response
+    }
+
+    if (!res.ok) {
+      throw new Error(`ERP HTTP ${res.status}: ${text.slice(0, 300)}`);
+    }
+
+    const explicitSuccess = isStrategicErp ? parseStrategicErpExplicitSuccess(text) : true;
+    if (explicitSuccess === false) {
+      throw new Error(`StrategicERP returned Success:false — ${text.slice(0, 260)}`);
+    }
+    if (
+      isStrategicErp &&
+      explicitSuccess === null &&
+      /\b(error|exception|failed|invalid\s+cloudcode)\b/i.test(text) &&
+      !/success|saved/i.test(text)
+    ) {
+      throw new Error(`StrategicERP error response: ${text.slice(0, 260)}`);
+    }
+
+    const strategicRef = isStrategicErp
+      ? text.match(/Reference:\s*([A-Za-z0-9_-]+)/i)?.[1] ?? null
+      : null;
+
+    const erpLeadId =
+      parsed.erp_lead_id ??
+      parsed.lead_id ??
+      parsed.id ??
+      strategicRef ??
+      null;
+
+    const now = new Date();
+    await prisma.crossPitchRecord.upsert({
+      where: { leadKey },
+      create: {
+        leadKey,
+        leadgenId,
+        recordOrigin,
+        fromProject,
+        targetProject: mapping.targetProject,
+        erpSource: mapping.erpSource,
+        erpSourceName: mapping.erpSourceName,
+        erpSourceDescription: mapping.erpSourceDescription,
+        erpStatus: "SYNCED",
+        erpLeadId,
+        erpError: null,
+        crossPitchedAt: now,
+      },
+      update: {
+        fromProject,
+        targetProject: mapping.targetProject,
+        erpSource: mapping.erpSource,
+        erpSourceName: mapping.erpSourceName,
+        erpSourceDescription: mapping.erpSourceDescription,
+        erpStatus: "SYNCED",
+        erpLeadId,
+        erpError: null,
+        crossPitchedAt: now,
+      },
+    });
+
+    if (recordOrigin === "META_CRM") {
+      await prisma.leadEvent.create({
+        data: {
+          leadId: leadKey,
+          eventType: "CROSS_PITCHED",
+          source: "DASHBOARD",
+          payload: {
+            fromProject,
+            targetProject: mapping.targetProject,
+            erpSource: mapping.erpSource,
+            erpSourceName: mapping.erpSourceName,
+            erpSourceDescription: mapping.erpSourceDescription,
+            erpLeadId,
+          },
+        },
+      });
+    }
+
+    logger.info(
+      { leadKey, targetProject: mapping.targetProject, erpLeadId },
+      "Lead cross-pitched to StrategicERP"
+    );
+
+    return { status: "SYNCED", erpLeadId };
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : "Unknown Cross-Pitch ERP error";
+    await prisma.crossPitchRecord.upsert({
+      where: { leadKey },
+      create: {
+        leadKey,
+        leadgenId,
+        recordOrigin,
+        fromProject,
+        targetProject: mapping.targetProject,
+        erpSource: mapping.erpSource,
+        erpSourceName: mapping.erpSourceName,
+        erpSourceDescription: mapping.erpSourceDescription,
+        erpStatus: "FAILED",
+        erpError: errorMsg,
+        crossPitchedAt: null,
+      },
+      update: {
+        fromProject,
+        targetProject: mapping.targetProject,
+        erpSource: mapping.erpSource,
+        erpSourceName: mapping.erpSourceName,
+        erpSourceDescription: mapping.erpSourceDescription,
+        erpStatus: "FAILED",
+        erpError: errorMsg,
+        crossPitchedAt: null,
+      },
+    });
+
+    if (recordOrigin === "META_CRM") {
+      await prisma.leadEvent.create({
+        data: {
+          leadId: leadKey,
+          eventType: "CROSS_PITCH_FAILED",
+          source: "DASHBOARD",
+          errorMessage: errorMsg,
+          payload: { targetProject: mapping.targetProject },
+        },
+      });
+    }
+
+    return { status: "FAILED", error: errorMsg };
+  } finally {
+    clearTimeout(timeout);
+  }
+}

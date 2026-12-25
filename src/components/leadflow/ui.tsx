@@ -225,7 +225,7 @@ export function SyncStatusBadge({
   return (
     <span
       title={error ?? undefined}
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${styles[status]}`}
+      className={`inline-flex whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${styles[status]}`}
     >
       {status === "SYNCED" ? (
         <CheckCircle2 className="h-3 w-3" />
@@ -243,7 +243,7 @@ export function SyncStatusBadge({
 }
 
 export function formatLeadStatusLabel(status: LeadStatusValue): string {
-  return status === "RAW" ? "IN PROCESS" : status;
+  return status === "RAW" ? "IN PROGRESS" : status;
 }
 
 export function LeadStatusBadge({ status }: { status: LeadStatusValue }) {
@@ -256,7 +256,7 @@ export function LeadStatusBadge({ status }: { status: LeadStatusValue }) {
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${styles[status]}`}
+      className={`inline-flex whitespace-nowrap items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${styles[status]}`}
     >
       {formatLeadStatusLabel(status)}
     </span>

@@ -8,6 +8,7 @@ import {
   AlertOctagon,
   AlertTriangle,
   BarChart3,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   FileSpreadsheet,
@@ -46,6 +47,12 @@ interface HealthSummary {
   }>;
 }
 
+interface NavChildItem {
+  href: string;
+  label: string;
+  tabKey: "forms" | "cross-pitch";
+}
+
 interface NavItem {
   href: string;
   matchPaths?: string[];
@@ -53,6 +60,7 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   iconIdleClass: string;
   iconActiveClass: string;
+  children?: NavChildItem[];
 }
 
 const WORKSPACE_NAV: NavItem[] = [
@@ -94,10 +102,19 @@ const WORKSPACE_NAV: NavItem[] = [
   },
   {
     href: "/form-mapping",
+    matchPaths: ["/form-mapping", "/cross-pitch-mapping"],
     label: "Form Mapping",
     icon: FileSpreadsheet,
     iconIdleClass: "bg-violet-50 text-violet-600 ring-1 ring-violet-200/70",
     iconActiveClass: "bg-violet-600 text-white shadow-xs",
+    children: [
+      { href: "/form-mapping", label: "Meta Form Mapping", tabKey: "forms" },
+      {
+        href: "/form-mapping?tab=cross-pitch",
+        label: "Cross-Pitch Mapping",
+        tabKey: "cross-pitch",
+      },
+    ],
   },
   {
     href: "/reports",
@@ -182,6 +199,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [lastSyncLabel, setLastSyncLabel] = useState<string | null>(null);
   const [selectedPlatform, setSelectedPlatform] = useState<string>("");
+  const [formMenuOpen, setFormMenuOpen] = useState<boolean>(
+    pathname === "/form-mapping" || pathname === "/cross-pitch-mapping"
+  );
+  const [formMappingTab, setFormMappingTab] = useState<"forms" | "cross-pitch">("forms");
+
+  useEffect(() => {
+    const syncFormTab = () => {
+      if (pathname === "/cross-pitch-mapping") {
+        setFormMenuOpen(true);
+        setFormMappingTab("cross-pitch");
+        return;
+      }
+      if (pathname === "/form-mapping") {
+        setFormMenuOpen(true);
+        try {
+          const t = new URLSearchParams(window.location.search).get("tab");
+          setFormMappingTab(t === "cross-pitch" ? "cross-pitch" : "forms");
+        } catch {
+          setFormMappingTab("forms");
+        }
+      }
+    };
+    syncFormTab();
+    const onTabEvent = (ev: Event) => {
+      const custom = ev as CustomEvent<{ tab?: "forms" | "cross-pitch" }>;
+      if (custom.detail?.tab) {
+        setFormMappingTab(custom.detail.tab);
+      }
+    };
+    window.addEventListener("leadflow:form-mapping-tab", onTabEvent);
+    return () => window.removeEventListener("leadflow:form-mapping-tab", onTabEvent);
+  }, [pathname]);
 
   useEffect(() => {
     const syncPlatformState = () => {
@@ -270,7 +319,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     Boolean(health?.metaConnected) &&
     primaryConn?.healthStatus === "HEALTHY";
   const dbUp = health?.services?.database === "UP";
-  const crumb = BREADCRUMBS[pathname] ?? { group: "Workspace", page: "LeadFlow" };
+  const crumb =
+    pathname === "/form-mapping" && formMappingTab === "cross-pitch"
+      ? { group: "Workspace", page: "Cross-Pitch Mapping" }
+      : (BREADCRUMBS[pathname] ?? { group: "Workspace", page: "LeadFlow" });
 
   const handleLogout = async () => {
     await fetch("/api/meta/oauth/logout", { method: "POST" });
@@ -287,6 +339,88 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         const active = item.matchPaths
           ? item.matchPaths.includes(pathname)
           : pathname === item.href;
+
+        if (item.children && item.children.length > 0) {
+          return (
+            <div key={item.href} className="space-y-1">
+              <button
+                type="button"
+                aria-expanded={formMenuOpen}
+                onClick={() => setFormMenuOpen((prev) => !prev)}
+                className={`group flex w-full items-center justify-between rounded-[10px] border px-3 py-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D97D16] ${active
+                  ? "border-[#F0CFA3] bg-[#FFF5E8] font-semibold text-[#B8660C] shadow-[0_1px_2px_rgba(217,125,22,0.08)]"
+                  : "border-transparent text-[#666A6E] hover:bg-[#F4F1EA] hover:text-[#2E3133]"
+                  }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all ${active
+                      ? item.iconActiveClass
+                      : `${item.iconIdleClass} group-hover:scale-105`
+                      }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </div>
+                {formMenuOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#D97D16]" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#666A6E]" />
+                )}
+              </button>
+
+              {formMenuOpen && (
+                <div className="ml-5 space-y-1 border-l border-[#E5E0D5] pl-3.5">
+                  {item.children.map((child) => {
+                    const childActive = active && formMappingTab === child.tabKey;
+                    return (
+                      <Link
+                        key={child.href}
+                        href={child.href}
+                        onClick={() => {
+                          setFormMappingTab(child.tabKey);
+                          window.dispatchEvent(
+                            new CustomEvent("leadflow:form-mapping-tab", {
+                              detail: { tab: child.tabKey },
+                            })
+                          );
+                        }}
+                        className={`relative flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${childActive
+                          ? "bg-[#FFF5E8] font-semibold text-[#B8660C]"
+                          : "font-medium text-[#666A6E] hover:bg-[#F4F1EA] hover:text-[#2E3133]"
+                          }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="absolute -left-[19px] top-1/2 flex h-2.5 w-2.5 -translate-y-1/2 items-center justify-center"
+                        >
+                          <span
+                            className={`absolute inline-flex h-full w-full animate-ping rounded-full ${
+                              childActive
+                                ? "bg-[#D97D16] opacity-75"
+                                : "bg-[#B6893B] opacity-40"
+                            }`}
+                          />
+                          <span
+                            className={`relative inline-flex h-2 w-2 rounded-full ring-2 ring-white ${
+                              childActive ? "bg-[#D97D16]" : "bg-[#B6893B]"
+                            }`}
+                          />
+                        </span>
+                        <span className="truncate">{child.label}</span>
+                        {childActive && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#D97D16]" />
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        }
+
         return (
           <Link
             key={item.href}

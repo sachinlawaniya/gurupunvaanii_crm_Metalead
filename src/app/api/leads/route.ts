@@ -3,6 +3,7 @@ import { LeadStatus, Prisma, SyncStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getSessionConnectionId } from "@/lib/session";
 import { getOrSetCache } from "@/lib/cache";
+import { ensureCrossPitchTables } from "@/lib/cross-pitch";
 import {
   fetchAllWebsiteLeadsSafe,
   NormalizedWebsiteLead,
@@ -579,9 +580,38 @@ async function computeLeadsGetPayload(
     : enrichedMetaLeads;
 
   const totalCombinedFiltered = totalMetaFiltered + filteredWebsiteLeads.length;
-  const pagedLeads = includeWebsiteLeads
+  const rawPagedLeads = includeWebsiteLeads
     ? combinedRows.slice((page - 1) * limit, page * limit)
     : combinedRows;
+
+  await ensureCrossPitchTables();
+  const pageKeys = rawPagedLeads.map((l) => l.id);
+  const crossPitchRows =
+    pageKeys.length > 0
+      ? await prisma.crossPitchRecord.findMany({
+          where: { leadKey: { in: pageKeys } },
+        })
+      : [];
+  const cpByKey = new Map(crossPitchRows.map((cp) => [cp.leadKey, cp]));
+  const pagedLeads = rawPagedLeads.map((l) => {
+    const cp = cpByKey.get(l.id);
+    return {
+      ...l,
+      crossPitch: cp
+        ? {
+            fromProject: cp.fromProject,
+            targetProject: cp.targetProject,
+            erpSource: cp.erpSource,
+            erpSourceName: cp.erpSourceName,
+            erpSourceDescription: cp.erpSourceDescription,
+            erpStatus: cp.erpStatus,
+            erpLeadId: cp.erpLeadId,
+            erpError: cp.erpError,
+            crossPitchedAt: cp.crossPitchedAt ? cp.crossPitchedAt.toISOString() : null,
+          }
+        : null,
+    };
+  });
 
   if (includeWebsiteLeads) {
     const todayStartMs = todayStart.getTime();

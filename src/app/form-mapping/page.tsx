@@ -16,6 +16,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { CrossPitchMappingTab } from "@/components/leadflow/CrossPitchMappingTab";
 
 interface ErpProjectItem {
   id: string;
@@ -93,7 +94,27 @@ function isRowMapped(row: FormMappingRow): boolean {
 }
 
 export default function FormMappingPage() {
+  const [activeTab, setActiveTab] = useState<"forms" | "cross-pitch">("forms");
   const [rows, setRows] = useState<FormMappingRow[]>([]);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("tab") === "cross-pitch") {
+        setActiveTab("cross-pitch");
+      }
+    } catch {
+      // Ignore query parse error
+    }
+    const onTabEvent = (ev: Event) => {
+      const custom = ev as CustomEvent<{ tab?: "forms" | "cross-pitch" }>;
+      if (custom.detail?.tab) {
+        setActiveTab(custom.detail.tab);
+      }
+    };
+    window.addEventListener("leadflow:form-mapping-tab", onTabEvent);
+    return () => window.removeEventListener("leadflow:form-mapping-tab", onTabEvent);
+  }, []);
   const [drafts, setDrafts] = useState<Record<string, DraftValues>>({});
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -445,18 +466,53 @@ export default function FormMappingPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[28px] font-bold tracking-tight text-[#2E3133] sm:text-[30px]">
-            Form Mapping (Meta → ERP)
+            {activeTab === "cross-pitch"
+              ? "Cross-Pitch Mapping (Project → ERP)"
+              : "Form Mapping (Meta → ERP)"}
           </h1>
           <p className="mt-1 text-sm text-[#666A6E]">
-            All Meta Lead Forms auto-sync in latest-first order. Map each form&apos;s exact{" "}
-            <strong className="text-[#2E3133]">Project Name</strong>,{" "}
-            <strong className="text-[#2E3133]">ERP Source</strong>,{" "}
-            <strong className="text-[#2E3133]">ERP Source Name</strong>, and{" "}
-            <strong className="text-[#2E3133]">ERP Source Description</strong>.
+            {activeTab === "cross-pitch" ? (
+              <>
+                Configure target-project{" "}
+                <strong className="text-[#2E3133]">ERP Source (Digital Marketing)</strong>,{" "}
+                <strong className="text-[#2E3133]">ERP Source Name</strong>, and{" "}
+                <strong className="text-[#2E3133]">ERP Source Description</strong> for one-time
+                Cross-Pitch pushes.
+              </>
+            ) : (
+              <>
+                All Meta Lead Forms auto-sync in latest-first order. Map each form&apos;s exact{" "}
+                <strong className="text-[#2E3133]">Project Name</strong>,{" "}
+                <strong className="text-[#2E3133]">ERP Source</strong>,{" "}
+                <strong className="text-[#2E3133]">ERP Source Name</strong>, and{" "}
+                <strong className="text-[#2E3133]">ERP Source Description</strong>.
+              </>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Mapping mode"
+            value={activeTab}
+            onChange={(e) => {
+              const next = e.target.value as "forms" | "cross-pitch";
+              setActiveTab(next);
+              window.history.replaceState(
+                null,
+                "",
+                next === "cross-pitch" ? "/form-mapping?tab=cross-pitch" : "/form-mapping"
+              );
+              window.dispatchEvent(
+                new CustomEvent("leadflow:form-mapping-tab", { detail: { tab: next } })
+              );
+            }}
+            className="rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-xs font-bold text-[#7A4409] focus:border-[#D97D16] focus:outline-none"
+          >
+            <option value="forms">Form Mapping ({rows.length})</option>
+            <option value="cross-pitch">Cross-Pitch Mapping</option>
+          </select>
+
           <button
             type="button"
             onClick={() => setShowManageProjects((v) => !v)}
@@ -465,15 +521,17 @@ export default function FormMappingPage() {
             <FolderPlus className="h-3.5 w-3.5 text-[#D97D16]" />
             + Add / Manage Projects ({projectSuggestions.length})
           </button>
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={() => void loadForms(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#B8660C] disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Syncing Meta Forms..." : "Sync Meta Forms Now"}
-          </button>
+          {activeTab === "forms" && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void loadForms(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#B8660C] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Syncing Meta Forms..." : "Sync Meta Forms Now"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -557,6 +615,11 @@ export default function FormMappingPage() {
           <span>{banner.text}</span>
         </div>
       )}
+
+      {activeTab === "cross-pitch" ? (
+        <CrossPitchMappingTab externalProjects={projectSuggestions} />
+      ) : (
+        <>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -887,6 +950,8 @@ export default function FormMappingPage() {
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

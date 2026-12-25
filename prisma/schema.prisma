@@ -361,3 +361,38 @@ model AppSetting {
 
   @@map("app_settings")
 }
+
+model CrossPitchMapping {
+  id                   String   @id @default(cuid())
+  targetProject        String   @unique
+  erpSource            String   @default("Digital Marketing")
+  erpSourceName        String
+  erpSourceDescription String   @default("")
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@map("cross_pitch_mappings")
+}
+
+model CrossPitchRecord {
+  id                   String     @id @default(cuid())
+  leadKey              String     @unique
+  leadgenId            String?
+  recordOrigin         String     @default("META_CRM")
+  fromProject          String?
+  targetProject        String
+  erpSource            String
+  erpSourceName        String
+  erpSourceDescription String     @default("")
+  erpStatus            SyncStatus @default(PENDING)
+  erpLeadId            String?
+  erpError             String?
+  crossPitchedAt       DateTime?
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
+
+  @@index([targetProject])
+  @@index([crossPitchedAt])
+  @@map("cross_pitch_records")
+}

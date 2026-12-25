@@ -1046,7 +1046,7 @@ export default function CapiFeedbackDashboardPage() {
                                 }
                                 className="rounded border border-[#E5E0D5] bg-white px-2 py-1 text-[11px] font-semibold text-[#2E3133]"
                               >
-                                <option value="RAW">IN PROCESS</option>
+                                <option value="RAW">IN PROGRESS</option>
                                 <option value="QUALIFIED">QUALIFIED</option>
                                 <option value="CONVERTED">CONVERTED</option>
                                 <option value="DISQUALIFIED">DISQUALIFIED</option>
@@ -1132,7 +1132,7 @@ export default function CapiFeedbackDashboardPage() {
                     }}
                     className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
                   >
-                    <option value="RAW">IN PROCESS</option>
+                    <option value="RAW">IN PROGRESS</option>
                     <option value="QUALIFIED">QUALIFIED</option>
                     <option value="CONVERTED">CONVERTED</option>
                     <option value="DISQUALIFIED">DISQUALIFIED</option>
@@ -1442,7 +1442,7 @@ export default function CapiFeedbackDashboardPage() {
                                 }}
                                 className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 font-semibold text-[#2E3133]"
                               >
-                                <option value="RAW">IN PROCESS</option>
+                                <option value="RAW">IN PROGRESS</option>
                                 <option value="QUALIFIED">QUALIFIED</option>
                                 <option value="CONVERTED">CONVERTED</option>
                                 <option value="DISQUALIFIED">DISQUALIFIED</option>
@@ -1930,7 +1930,7 @@ Keyed URL    : ${webhookUrl}?key=<ERP_RETURN_WEBHOOK_SECRET>`}
                 </p>
                 <p className="mt-2 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-[11px] text-[#7A4409]">
                   Agar future me StrategicERP se yahi status dubara aayega, toh wo auto-discover
-                  hokar IN PROCESS (CAPI OFF) se add ho jayega.
+                  hokar IN PROGRESS (CAPI OFF) se add ho jayega.
                 </p>
               </div>
             </div>

@@ -495,7 +495,7 @@ export default function ReportsPage() {
           "Qualified",
           "Converted",
           "Not Qualified (Disqualified)",
-          "In Process",
+          "In Progress",
           "Qualify Rate %",
           "Decided Qualify Rate %",
           "Not Qualify Rate %",
@@ -529,7 +529,7 @@ export default function ReportsPage() {
           "Form Name",
           "ERP Source Name",
           "Total",
-          "In Process",
+          "In Progress",
           "Qualified",
           "Disqualified",
           "Converted",
@@ -553,7 +553,7 @@ export default function ReportsPage() {
     } else if (activeTab === "funnel-tat") {
       downloadCsv(
         `report-funnel-tat-${stamp}.csv`,
-        ["Project Name", "Total", "In Process", "Qualified", "Disqualified", "Converted", "Revenue INR"],
+        ["Project Name", "Total", "In Progress", "Qualified", "Disqualified", "Converted", "Revenue INR"],
         data.funnelTat.projectFunnel.map((r) => [
           r.projectName,
           r.total,
@@ -911,10 +911,10 @@ export default function ReportsPage() {
 
             <CircleChart
               title="2. Funnel Stage Breakdown"
-              subtitle="In Process vs Qualified vs Converted vs Disqualified"
+              subtitle="In Progress vs Qualified vs Converted vs Disqualified"
               centerLabel="Pipeline"
               slices={[
-                { label: "IN PROCESS", value: data.funnelTat.raw, color: "#D97D16" },
+                { label: "IN PROGRESS", value: data.funnelTat.raw, color: "#D97D16" },
                 { label: "QUALIFIED", value: data.funnelTat.qualified, color: "#D97D16" },
                 { label: "CONVERTED", value: data.funnelTat.converted, color: "#059669" },
                 { label: "DISQUALIFIED", value: data.funnelTat.disqualified, color: "#94A3B8" },
@@ -1152,7 +1152,7 @@ export default function ReportsPage() {
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#F0CFA3] bg-[#FFFDF8] p-4 shadow-xs">
-                  <div className="text-xs font-medium text-[#B8660C]">In Process (Follow-Up)</div>
+                  <div className="text-xs font-medium text-[#B8660C]">In Progress (Follow-Up)</div>
                   <div className="mt-1 text-2xl font-bold text-[#D97D16] tabular-nums">
                     {data.platformComparison.summary.inProcess}
                   </div>
@@ -1197,7 +1197,7 @@ export default function ReportsPage() {
                       Platform-Wise Qualification Comparison
                     </h2>
                     <p className="text-xs text-[#666A6E]">
-                      Total leads, Qualified, Converted, Not Qualified (Disqualified), In Process, aur Qualification Rate % har channel ke liye.
+                      Total leads, Qualified, Converted, Not Qualified (Disqualified), In Progress, aur Qualification Rate % har channel ke liye.
                     </p>
                   </div>
                   <span className="text-xs font-medium text-[#666A6E]">
@@ -1215,9 +1215,9 @@ export default function ReportsPage() {
                         <th className="px-3 py-2.5 text-right text-[#D97D16]">Qualified</th>
                         <th className="px-3 py-2.5 text-right text-[#059669]">Converted</th>
                         <th className="px-3 py-2.5 text-right text-[#E11D48]">Not Qualified</th>
-                        <th className="px-3 py-2.5 text-right">In Process</th>
+                        <th className="px-3 py-2.5 text-right">In Progress</th>
                         <th className="px-3 py-2.5 text-right">Qualify %</th>
-                        <th className="px-3 py-2.5 text-right" title="Qualified / (Qualified + Not Qualified), excluding In Process">
+                        <th className="px-3 py-2.5 text-right" title="Qualified / (Qualified + Not Qualified), excluding In Progress">
                           Decided Qual %
                         </th>
                         <th className="px-3 py-2.5 text-right">Not Qual %</th>
@@ -1346,7 +1346,7 @@ export default function ReportsPage() {
                         <th className="px-3 py-2.5 text-right text-[#D97D16]">Qualified</th>
                         <th className="px-3 py-2.5 text-right text-[#059669]">Converted</th>
                         <th className="px-3 py-2.5 text-right text-[#E11D48]">Not Qualified</th>
-                        <th className="px-3 py-2.5 text-right">In Process</th>
+                        <th className="px-3 py-2.5 text-right">In Progress</th>
                         <th className="px-3 py-2.5 text-right">Qualify %</th>
                       </tr>
                     </thead>
@@ -1409,7 +1409,7 @@ export default function ReportsPage() {
                       <th className="px-3 py-2.5">Campaign</th>
                       <th className="px-3 py-2.5">Form / ERP Source</th>
                       <th className="px-3 py-2.5 text-right">Total</th>
-                      <th className="px-3 py-2.5 text-right">In Process</th>
+                      <th className="px-3 py-2.5 text-right">In Progress</th>
                       <th className="px-3 py-2.5 text-right">Qualified</th>
                       <th className="px-3 py-2.5 text-right">Disqualified</th>
                       <th className="px-3 py-2.5 text-right">Converted</th>
@@ -1475,7 +1475,7 @@ export default function ReportsPage() {
                     {data.funnelTat.total}
                   </div>
                   <div className="mt-1 text-xs text-[#666A6E]">
-                    In Process: {data.funnelTat.raw} | Disq: {data.funnelTat.disqualified}
+                    In Progress: {data.funnelTat.raw} | Disq: {data.funnelTat.disqualified}
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
@@ -1519,7 +1519,7 @@ export default function ReportsPage() {
                       <tr>
                         <th className="px-3 py-2.5">Project Name</th>
                         <th className="px-3 py-2.5 text-right">Total</th>
-                        <th className="px-3 py-2.5 text-right">In Process</th>
+                        <th className="px-3 py-2.5 text-right">In Progress</th>
                         <th className="px-3 py-2.5 text-right">Qualified</th>
                         <th className="px-3 py-2.5 text-right">Disqualified</th>
                         <th className="px-3 py-2.5 text-right">Converted</th>
