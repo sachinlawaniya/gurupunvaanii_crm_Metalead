@@ -177,13 +177,16 @@ async function handleProviderWebhook(request: NextRequest) {
     return NextResponse.json({ error: "Invalid webhook key" }, { status: 401 });
   }
 
-  const providerName = pickString(merged, [
-    "provider",
-    "provider_name",
-    "source_provider",
-    "vendor",
-    "partner",
-  ]);
+  const providerName =
+    pickString(merged, [
+      "provider",
+      "provider_name",
+      "source_provider",
+      "vendor",
+      "partner",
+    ]) ??
+    pickString(merged, ["source"]) ??
+    "strategicerp";
   const mobile = pickString(merged, [
     "mobile",
     "phone",
@@ -209,7 +212,38 @@ async function handleProviderWebhook(request: NextRequest) {
     "property",
     "property_name",
   ]);
-  const campaignName = pickString(merged, ["campaign_name", "campaign", "source_name"]);
+  const campaignName = pickString(merged, ["campaign_name", "campaign"]);
+  const erpSource = pickString(merged, ["source", "erp_source", "erpsource", "lead_source"]);
+  const erpSourceName = pickString(merged, [
+    "Source Name",
+    "source_name",
+    "erp_source_name",
+    "erpsourcename",
+  ]);
+  const erpSourceDescription = pickString(merged, [
+    "source_description",
+    "souurce_description",
+    "sourc_description",
+    "erp_source_description",
+    "erpsourcedescription",
+    "source_desc",
+    "souurce_desc",
+    "description",
+  ]);
+  const receivedDateTime = pickString(merged, [
+    "createdAt_time",
+    "created_at_time",
+    "date_time",
+    "datetime",
+    "created_at",
+    "call_time",
+    "call_date",
+    "date",
+    "time",
+    "timestamp",
+    "submitted_at",
+  ]);
+  const incomingStatus = pickString(merged, ["status", "erp_status", "lead_status"]);
   const city = pickString(merged, ["city", "location"]);
   const comments = pickString(merged, ["comments", "remarks", "notes", "message", "summary"]);
   const externalId = pickString(merged, [
@@ -221,21 +255,6 @@ async function handleProviderWebhook(request: NextRequest) {
     "session_id",
     "id",
   ]);
-
-  if (!providerName) {
-    const errMsg =
-      "Missing required 'provider' field (e.g. \"provider\": \"kenyt\" / \"mcube\" / \"channel_partner\").";
-    await logProviderWebhookHit({
-      eventType: "PROVIDER_WEBHOOK_REJECTED",
-      signatureValid: hasValidSecret || !keyRequired,
-      status: "REJECTED",
-      httpStatus: 400,
-      latencyMs: Date.now() - startedAt,
-      rawPayload: sanitizedLogPayload,
-      errorMessage: errMsg,
-    });
-    return NextResponse.json({ error: errMsg }, { status: 400 });
-  }
 
   const skipExtraKeys = new Set([
     "key",
@@ -297,6 +316,11 @@ async function handleProviderWebhook(request: NextRequest) {
       campaignName,
       city,
       comments,
+      erpSource: erpSource,
+      erpSourceName: erpSourceName,
+      erpSourceDescription: erpSourceDescription,
+      incomingStatus,
+      receivedDateTime,
       extraFields,
       rawPayload: sanitizedLogPayload,
     });
@@ -316,24 +340,30 @@ async function handleProviderWebhook(request: NextRequest) {
     }
 
     await logProviderWebhookHit({
-      eventType: `PROVIDER_${result.providerConfig.providerKey.toUpperCase()}`,
-      leadgenId: result.lead.leadgenId,
+      eventType:
+        result.action === "SKIPPED_NO_MATCH"
+          ? "PROVIDER_DM_NO_MATCH"
+          : `PROVIDER_${result.providerConfig.providerKey.toUpperCase()}_${result.action}`,
+      leadgenId: result.lead?.leadgenId ?? null,
       pageId: result.providerConfig.providerKey,
       signatureValid: hasValidSecret || !keyRequired,
       status: "PROCESSED",
       httpStatus: 200,
       latencyMs: Date.now() - startedAt,
       rawPayload: sanitizedLogPayload,
+      errorMessage: result.action === "SKIPPED_NO_MATCH" ? result.reason : null,
     });
 
     invalidateAllDashboardCaches();
 
     return NextResponse.json({
       ok: true,
+      action: result.action,
+      message: result.reason,
       provider: result.providerConfig.displayName,
       providerKey: result.providerConfig.providerKey,
-      leadId: result.lead.id,
-      leadgenId: result.lead.leadgenId,
+      leadId: result.lead?.id ?? null,
+      leadgenId: result.lead?.leadgenId ?? null,
       erpSyncStatus: result.erpResult.synced
         ? "SYNCED"
         : result.erpResult.error

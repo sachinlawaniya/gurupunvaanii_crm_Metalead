@@ -125,7 +125,17 @@ async function computeLeadsGetPayload(
 
   const andFilters: Prisma.LeadWhereInput[] = [];
   const where: Prisma.LeadWhereInput = {};
-  if (sessionConnectionId) where.connectionId = sessionConnectionId;
+  const crmConnectionFilter: Prisma.LeadWhereInput | null = sessionConnectionId
+    ? {
+        OR: [
+          { connectionId: sessionConnectionId },
+          { platform: { startsWith: "PROVIDER:" } },
+        ],
+      }
+    : null;
+  if (crmConnectionFilter) {
+    andFilters.push(crmConnectionFilter);
+  }
   if (status) where.status = status;
   if (erpSyncStatus) where.erpSyncStatus = erpSyncStatus;
   if (capiSyncStatus) where.capiSyncStatus = capiSyncStatus;
@@ -174,8 +184,8 @@ async function computeLeadsGetPayload(
       ],
     });
   }
-  const scopeWhere: Prisma.LeadWhereInput = {};
-  if (sessionConnectionId) scopeWhere.connectionId = sessionConnectionId;
+  const scopeAnd: Prisma.LeadWhereInput[] = [];
+  if (crmConnectionFilter) scopeAnd.push(crmConnectionFilter);
   if (platformParam === "META_LEAD_ADS") {
     andFilters.push({
       OR: [{ platform: null }, { NOT: { platform: { startsWith: "PROVIDER:" } } }],
@@ -202,9 +212,10 @@ async function computeLeadsGetPayload(
       if (!Number.isNaN(e.getTime())) scopeEnd = e;
     }
     if (scopeStart || scopeEnd) {
-      scopeWhere.AND = [buildDateRangeFilter(scopeStart, scopeEnd)];
+      scopeAnd.push(buildDateRangeFilter(scopeStart, scopeEnd));
     }
   }
+  const scopeWhere: Prisma.LeadWhereInput = scopeAnd.length > 0 ? { AND: scopeAnd } : {};
 
   const [formMappings, hierarchyGroups, websiteFetch, providerConfigs, crmPlatformGroups] =
     await Promise.all([
@@ -272,15 +283,19 @@ async function computeLeadsGetPayload(
   const funnelScopeWhere: Prisma.LeadWhereInput =
     platformParam === "META_LEAD_ADS"
       ? {
-          ...scopeWhere,
-          OR: [{ platform: null }, { NOT: { platform: { startsWith: "PROVIDER:" } } }],
+          AND: [
+            ...scopeAnd,
+            { OR: [{ platform: null }, { NOT: { platform: { startsWith: "PROVIDER:" } } }] },
+          ],
         }
       : platformParam === "PROVIDER" || platformParam === "PROVIDERS"
-        ? { ...scopeWhere, platform: { startsWith: "PROVIDER:" } }
+        ? { AND: [...scopeAnd, { platform: { startsWith: "PROVIDER:" } }] }
         : platformParam.startsWith("PROVIDER:")
           ? {
-              ...scopeWhere,
-              platform: `PROVIDER:${platformParamRaw.slice(9).trim().toLowerCase()}`,
+              AND: [
+                ...scopeAnd,
+                { platform: `PROVIDER:${platformParamRaw.slice(9).trim().toLowerCase()}` },
+              ],
             }
           : scopeWhere;
 
@@ -330,14 +345,18 @@ async function computeLeadsGetPayload(
     }),
     prisma.lead.count({
       where: {
-        ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
-        ...buildDateRangeFilter(todayStart, todayEnd),
+        AND: [
+          ...(crmConnectionFilter ? [crmConnectionFilter] : []),
+          buildDateRangeFilter(todayStart, todayEnd),
+        ],
       },
     }),
     prisma.lead.count({
       where: {
-        ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
-        ...buildDateRangeFilter(yesterdayStart, yesterdayEnd),
+        AND: [
+          ...(crmConnectionFilter ? [crmConnectionFilter] : []),
+          buildDateRangeFilter(yesterdayStart, yesterdayEnd),
+        ],
       },
     }),
     prisma.lead.groupBy({
@@ -346,13 +365,13 @@ async function computeLeadsGetPayload(
       _count: { _all: true },
     }),
     prisma.lead.findFirst({
-      where: sessionConnectionId ? { connectionId: sessionConnectionId } : undefined,
+      where: crmConnectionFilter ?? undefined,
       orderBy: { createdAt: "desc" },
       select: { createdAt: true },
     }),
     prisma.lead.findFirst({
       where: {
-        ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
+        ...(crmConnectionFilter ?? {}),
         erpSyncStatus: "SYNCED",
       },
       orderBy: { updatedAt: "desc" },

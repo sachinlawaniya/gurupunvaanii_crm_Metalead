@@ -73,7 +73,9 @@ export default function ProvidersWebhookPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  const [sampleTab, setSampleTab] = useState<"kenyt" | "mcube" | "channel_partner">("kenyt");
+  const [sampleTab, setSampleTab] = useState<"kenyt" | "strategicerp" | "channel_partner">(
+    "strategicerp"
+  );
   const [copied, setCopied] = useState(false);
   const [originUrl, setOriginUrl] = useState("https://leadflow.gurupunvaanii.in");
 
@@ -99,7 +101,7 @@ export default function ProvidersWebhookPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Test simulator
-  const [testProvider, setTestProvider] = useState("kenyt");
+  const [testProvider, setTestProvider] = useState("strategicerp");
   const [testMobile, setTestMobile] = useState("9876543210");
   const [testName, setTestName] = useState("Test Lead");
   const [testProject, setTestProject] = useState("Guru Punvaanii EKA");
@@ -340,7 +342,7 @@ export default function ProvidersWebhookPage() {
   const totalSynced = providers.reduce((s, p) => s + p.stats.erpSynced, 0);
   const activeCount = providers.filter((p) => p.isActive).length;
 
-  const samplePayloads: Record<"kenyt" | "mcube" | "channel_partner", string> = {
+  const samplePayloads: Record<"kenyt" | "strategicerp" | "channel_partner", string> = {
     kenyt: JSON.stringify(
       {
         provider: "kenyt",
@@ -355,17 +357,18 @@ export default function ProvidersWebhookPage() {
       null,
       2
     ),
-    mcube: JSON.stringify(
+    strategicerp: JSON.stringify(
       {
-        provider: "mcube",
-        caller_name: "Anita Verma",
-        callernumber: "9845012345",
+        provider: "strategicerp",
+        customer_name: "Anita Verma",
+        customer_number: "9845012345",
         project_name: "Guru Punvaanii Eureka",
-        call_status: "Answered",
-        duration: "142",
         agent_name: "Sachin",
-        recording_url: "https://mcube.example.com/rec/123.mp3",
-        call_id: "mc_77412",
+        source: "Digital Marketing",
+        "source_name": "",
+        source_description: "",
+        status: "",
+        createdAt_time: "2026-12-25 16:30:00",
       },
       null,
       2
@@ -538,7 +541,7 @@ export default function ProvidersWebhookPage() {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-[#666A6E]">Payload Samples:</span>
-              {(["kenyt", "mcube", "channel_partner"] as const).map((k) => (
+              {(["strategicerp", "kenyt", "channel_partner"] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
@@ -549,10 +552,10 @@ export default function ProvidersWebhookPage() {
                       : "border-[#E5E0D5] bg-white text-[#666A6E]"
                   }`}
                 >
-                  {k === "kenyt"
-                    ? "Kenyt (Chatbot)"
-                    : k === "mcube"
-                      ? "MCube (Telephony)"
+                  {k === "strategicerp"
+                    ? "StrategicERP (Optional Fields)"
+                    : k === "kenyt"
+                      ? "Kenyt (Chatbot)"
                       : "Channel Partner"}
                 </button>
               ))}
@@ -560,6 +563,17 @@ export default function ProvidersWebhookPage() {
             <pre className="overflow-x-auto rounded-xl border border-[#E5E0D5] bg-[#2E3133] p-3.5 font-mono text-xs text-[#F9F8F6]">
               {samplePayloads[sampleTab]}
             </pre>
+            <p className="text-[11px] text-[#666A6E]">
+              <strong>Zero Mandatory Fields &amp; Smart Source Routing:</strong> All fields (
+              <code>provider</code>, <code>customer_name</code>, <code>customer_number</code>,{" "}
+              <code>source</code>, <code>Source Name</code>, <code>source_description</code>,{" "}
+              <code>status</code>, <code>createdAt_time</code>, or custom fields) are optional. If{" "}
+              <code>source = &quot;Digital Marketing&quot;</code>, it matches existing leads by{" "}
+              <strong>Mobile + Project Name</strong> and <strong>updates only</strong> (never
+              creates a duplicate). If <code>source = &quot;mcube&quot;</code> (or any other
+              source), it updates if already present by Mobile + Project, otherwise creates a new
+              lead.
+            </p>
           </div>
         </div>
       </SectionCard>
@@ -850,17 +864,17 @@ export default function ProvidersWebhookPage() {
           <form onSubmit={(e) => void handleRunTest(e)} className="space-y-3 text-xs">
             <div className="grid gap-2.5 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block font-semibold text-[#2E3133]">Provider *</label>
+                <label className="mb-1 block font-semibold text-[#2E3133]">Provider (Optional)</label>
                 <input
                   type="text"
                   value={testProvider}
                   onChange={(e) => setTestProvider(e.target.value)}
-                  placeholder="kenyt / mcube / channel_partner"
+                  placeholder="strategicerp / kenyt / mcube / channel_partner"
                   className="w-full rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-[#2E3133]">Mobile *</label>
+                <label className="mb-1 block font-semibold text-[#2E3133]">Mobile (Optional)</label>
                 <input
                   type="text"
                   value={testMobile}

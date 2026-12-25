@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { maybeAutoCrossPitchCrmLead } from "@/lib/auto-cross-pitch";
+import { inferProjectLabel, normalizeProjectKey } from "@/lib/cross-pitch";
 import {
   buildStrategicErpUrl,
   parseStrategicErpExplicitSuccess,
@@ -53,6 +54,13 @@ export const DEFAULT_PROVIDERS: Array<{
     erpSourceName: "Channel_Partner",
     erpSourceDescription: "Channel Partner Webhook Lead",
   },
+  {
+    providerKey: "strategicerp",
+    displayName: "StrategicERP",
+    erpSource: "Digital Marketing",
+    erpSourceName: "StrategicERP_Webhook",
+    erpSourceDescription: "StrategicERP External Webhook Lead",
+  },
 ];
 
 let providerTablesEnsured = false;
@@ -73,13 +81,17 @@ export function normalizeProviderKey(raw: string): string {
   if (cleaned === "cp" || cleaned === "channelpartner" || cleaned === "channel_partners") {
     return "channel_partner";
   }
-  return cleaned || "unknown_provider";
+  if (cleaned === "strategic_erp" || cleaned === "strategicerp_cloud") {
+    return "strategicerp";
+  }
+  return cleaned || "strategicerp";
 }
 
 export function formatProviderDisplayName(raw: string, normalizedKey: string): string {
   if (normalizedKey === "kenyt") return "Kenyt";
   if (normalizedKey === "mcube") return "MCube";
   if (normalizedKey === "channel_partner") return "Channel Partner";
+  if (normalizedKey === "strategicerp") return "StrategicERP";
   const trimmed = raw.trim();
   if (trimmed) return trimmed;
   return normalizedKey
@@ -252,8 +264,104 @@ export interface IncomingProviderLeadInput {
   campaignName?: string | null;
   city?: string | null;
   comments?: string | null;
+  erpSource?: string | null;
+  erpSourceName?: string | null;
+  erpSourceDescription?: string | null;
+  incomingStatus?: string | null;
+  receivedDateTime?: string | null;
   extraFields: Record<string, string>;
   rawPayload: unknown;
+}
+
+function parseOptionalProviderDate(raw?: string | null): Date {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return new Date();
+  if (/^\d{10}$/.test(trimmed)) {
+    return new Date(Number(trimmed) * 1000);
+  }
+  if (/^\d{13}$/.test(trimmed)) {
+    return new Date(Number(trimmed));
+  }
+  const ymdMatch = trimmed.match(
+    /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[\sT]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+  if (ymdMatch) {
+    const [, yyyy, mm, dd, hh = "00", mi = "00", ss = "00"] = ymdMatch;
+    const iso = `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}T${hh.padStart(2, "0")}:${mi}:${ss}+05:30`;
+    const parsed = new Date(iso);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  const dmyMatch = trimmed.match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[\sT]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+  if (dmyMatch) {
+    const [, dd, mm, yyyy, hh = "00", mi = "00", ss = "00"] = dmyMatch;
+    const iso = `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}T${hh.padStart(2, "0")}:${mi}:${ss}+05:30`;
+    const parsed = new Date(iso);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  const fallback = new Date(trimmed);
+  return Number.isNaN(fallback.getTime()) ? new Date() : fallback;
+}
+
+function stripBrandPrefix(projectName?: string | null): string {
+  return normalizeProjectKey(projectName)
+    .replace(/^guru\s*punvaanii\s+/i, "")
+    .trim();
+}
+
+function projectsMatch(a?: string | null, b?: string | null): boolean {
+  const normA = normalizeProjectKey(a);
+  const normB = normalizeProjectKey(b);
+  if (!normA || !normB || normA === "unmapped project" || normB === "unmapped project") {
+    return false;
+  }
+  if (normA === normB) return true;
+  const cleanA = stripBrandPrefix(a);
+  const cleanB = stripBrandPrefix(b);
+  return Boolean(cleanA && cleanB && cleanA === cleanB);
+}
+
+async function findExistingLeadByMobileAndProject(
+  tenDigit: string,
+  targetProject?: string | null
+) {
+  const candidates = await prisma.lead.findMany({
+    where: {
+      OR: [{ phone10Digit: tenDigit }, { phone: { endsWith: tenDigit } }],
+    },
+    orderBy: [{ createdAt: "desc" }],
+    take: 25,
+  });
+  if (candidates.length === 0) return null;
+
+  if (!targetProject?.trim()) {
+    return candidates[0];
+  }
+
+  const formIds = candidates.map((c) => c.formId).filter((id): id is string => Boolean(id));
+  const formMappings = formIds.length
+    ? await prisma.metaFormMapping.findMany({
+        where: { formId: { in: formIds } },
+        select: { formId: true, formName: true, projectName: true },
+      })
+    : [];
+  const fmMap = new Map(formMappings.map((f) => [f.formId, f]));
+
+  for (const cand of candidates) {
+    const fm = cand.formId ? fmMap.get(cand.formId) : undefined;
+    const candProject = inferProjectLabel(
+      fm?.projectName,
+      cand.erpProjectName,
+      cand.campaignName,
+      fm?.formName
+    );
+    if (projectsMatch(candProject, targetProject) || projectsMatch(cand.erpProjectName, targetProject)) {
+      return cand;
+    }
+  }
+
+  return null;
 }
 
 export async function processIncomingProviderLead(input: IncomingProviderLeadInput) {
@@ -269,22 +377,124 @@ export async function processIncomingProviderLead(input: IncomingProviderLeadInp
 
   const { e164, tenDigit } = normalizePhone(input.mobile);
   const cleanEmail = input.email?.trim().toLowerCase() || null;
-  if (!tenDigit && !cleanEmail) {
+
+  const explicitProject = input.projectName?.trim() || null;
+  const resolvedProject = explicitProject || providerConfig.defaultProject?.trim() || null;
+
+  const normalizedIncomingSource = (input.erpSource ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ");
+  const isDigitalMarketingSource =
+    normalizedIncomingSource === "digital marketing" ||
+    normalizedIncomingSource === "digitalmarketing";
+
+  // Check if a matching lead already exists by Mobile (+ Project Name when provided)
+  const matchedExisting = tenDigit
+    ? await findExistingLeadByMobileAndProject(tenDigit, explicitProject)
+    : null;
+
+  if (matchedExisting) {
+    const existingCustom =
+      matchedExisting.customFields &&
+      typeof matchedExisting.customFields === "object" &&
+      !Array.isArray(matchedExisting.customFields)
+        ? (matchedExisting.customFields as Record<string, string>)
+        : {};
+
+    const mergedCustomFields: Record<string, string> = {
+      ...existingCustom,
+      webhook_last_provider: providerConfig.displayName,
+      ...(input.erpSource?.trim() ? { webhook_last_source: input.erpSource.trim() } : {}),
+      ...(input.erpSourceName?.trim()
+        ? { webhook_last_source_name: input.erpSourceName.trim() }
+        : {}),
+      ...(input.erpSourceDescription?.trim()
+        ? { webhook_last_source_description: input.erpSourceDescription.trim() }
+        : {}),
+      ...(input.receivedDateTime?.trim()
+        ? { webhook_last_date_time: input.receivedDateTime.trim() }
+        : {}),
+      ...(input.comments?.trim() ? { webhook_last_comments: input.comments.trim() } : {}),
+      ...input.extraFields,
+    };
+
+    const updatedLead = await prisma.lead.update({
+      where: { id: matchedExisting.id },
+      data: {
+        ...(matchedExisting.name ? {} : input.name?.trim() ? { name: input.name.trim() } : {}),
+        ...(matchedExisting.email ? {} : cleanEmail ? { email: cleanEmail } : {}),
+        ...(matchedExisting.city ? {} : input.city?.trim() ? { city: input.city.trim() } : {}),
+        ...(matchedExisting.erpProjectName
+          ? {}
+          : resolvedProject
+            ? { erpProjectName: resolvedProject }
+            : {}),
+        ...(input.incomingStatus?.trim() ? { erpStatus: input.incomingStatus.trim() } : {}),
+        customFields: mergedCustomFields,
+        erpStatusUpdatedAt: new Date(),
+      },
+    });
+
+    await prisma.leadEvent.create({
+      data: {
+        leadId: matchedExisting.id,
+        eventType: "PROVIDER_WEBHOOK_UPDATED",
+        source: `PROVIDER:${providerConfig.displayName}`,
+        payload: {
+          action: "UPDATED",
+          matchedBy: explicitProject ? "mobile+project" : "mobile",
+          incomingSource: input.erpSource ?? null,
+          sourceName: input.erpSourceName ?? null,
+          projectName: explicitProject ?? resolvedProject,
+          extraFields: input.extraFields,
+        },
+      },
+    });
+
     return {
-      accepted: false as const,
-      reason: "A valid 10-digit mobile/phone or email is required.",
+      accepted: true as const,
+      action: "UPDATED" as const,
+      reason: `Matched existing lead by mobile${explicitProject ? " & project" : ""} and updated.`,
+      lead: updatedLead,
       providerConfig,
+      erpResult: { synced: false, skipped: true } as {
+        synced: boolean;
+        erpLeadId?: string | null;
+        error?: string;
+        skipped?: boolean;
+      },
+      autoCrossPitch: { attempted: false, reason: "Existing lead updated" },
     };
   }
 
-  const resolvedProject =
-    input.projectName?.trim() || providerConfig.defaultProject?.trim() || null;
+  // Digital Marketing source: Update-only (do NOT create a new lead when no match found)
+  if (isDigitalMarketingSource) {
+    return {
+      accepted: true as const,
+      action: "SKIPPED_NO_MATCH" as const,
+      reason: `Source "${input.erpSource}" create nahi hoti — Mobile (${tenDigit ?? "N/A"}) & Project (${explicitProject ?? "Any"}) se koi existing lead match nahi hui.`,
+      lead: null,
+      providerConfig,
+      erpResult: { synced: false, skipped: true } as {
+        synced: boolean;
+        erpLeadId?: string | null;
+        error?: string;
+        skipped?: boolean;
+      },
+      autoCrossPitch: { attempted: false, reason: "Digital Marketing skipped create" },
+    };
+  }
+
+  // mcube or any non-Digital-Marketing source when not matched -> CREATE new lead
+  const fallbackSeed = JSON.stringify(input.rawPayload ?? {});
   const externalKey = input.externalId?.trim()
     ? input.externalId.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
     : crypto
         .createHash("sha256")
         .update(
-          `${providerConfig.providerKey}|${tenDigit ?? cleanEmail ?? ""}|${resolvedProject ?? ""}|${Date.now()}`
+          `${providerConfig.providerKey}|${tenDigit ?? cleanEmail ?? input.name?.trim() ?? fallbackSeed}|${resolvedProject ?? ""}|${Date.now()}|${Math.random()}`
         )
         .digest("hex")
         .slice(0, 16);
@@ -295,9 +505,22 @@ export async function processIncomingProviderLead(input: IncomingProviderLeadInp
   const customFields: Record<string, string> = {
     provider: providerConfig.displayName,
     provider_key: providerConfig.providerKey,
-    ...(input.comments ? { comments: input.comments } : {}),
+    ...(input.erpSource?.trim() ? { source: input.erpSource.trim() } : {}),
+    ...(input.erpSourceName?.trim() ? { source_name: input.erpSourceName.trim() } : {}),
+    ...(input.erpSourceDescription?.trim()
+      ? { source_description: input.erpSourceDescription.trim() }
+      : {}),
+    ...(input.incomingStatus?.trim() ? { status: input.incomingStatus.trim() } : {}),
+    ...(input.receivedDateTime?.trim()
+      ? { received_date_time: input.receivedDateTime.trim() }
+      : {}),
+    ...(input.comments?.trim() ? { comments: input.comments.trim() } : {}),
     ...input.extraFields,
   };
+
+  const leadSourceLabel = input.erpSource?.trim()
+    ? `Provider • ${providerConfig.displayName} (${input.erpSource.trim()})`
+    : `Provider • ${providerConfig.displayName}`;
 
   const lead = await prisma.lead.upsert({
     where: { leadgenId },
@@ -305,30 +528,35 @@ export async function processIncomingProviderLead(input: IncomingProviderLeadInp
       leadgenId,
       name: input.name?.trim() || null,
       email: cleanEmail,
-      phone: e164 ?? input.mobile?.trim() ?? null,
+      phone: e164 ?? (input.mobile?.trim() || null),
       phone10Digit: tenDigit,
       city: input.city?.trim() || null,
       platform: platformTag,
-      source: `Provider • ${providerConfig.displayName}`,
-      campaignName: input.campaignName?.trim() || providerConfig.displayName,
+      source: leadSourceLabel,
+      campaignName:
+        input.campaignName?.trim() ||
+        input.erpSourceName?.trim() ||
+        providerConfig.displayName,
       erpProjectName: resolvedProject,
       customFields,
       rawFieldData: [
         { name: "provider", values: [providerConfig.displayName] },
-        ...Object.entries(input.extraFields).map(([k, v]) => ({ name: k, values: [v] })),
+        ...Object.entries(customFields).map(([k, v]) => ({ name: k, values: [v] })),
       ],
-      metaCreatedTime: new Date(),
+      metaCreatedTime: parseOptionalProviderDate(input.receivedDateTime),
+      ...(input.incomingStatus?.trim() ? { erpStatus: input.incomingStatus.trim() } : {}),
       status: "RAW",
-      erpSyncStatus: providerConfig.autoPushErp ? "PENDING" : "SKIPPED",
+      erpSyncStatus: providerConfig.autoPushErp && (tenDigit || cleanEmail) ? "PENDING" : "SKIPPED",
       capiSyncStatus: "SKIPPED",
     },
     update: {
       name: input.name?.trim() || undefined,
       email: cleanEmail ?? undefined,
-      phone: e164 ?? input.mobile?.trim() ?? undefined,
+      phone: e164 ?? (input.mobile?.trim() || undefined),
       phone10Digit: tenDigit ?? undefined,
       city: input.city?.trim() || undefined,
       erpProjectName: resolvedProject ?? undefined,
+      source: leadSourceLabel,
       customFields,
     },
   });
@@ -351,8 +579,17 @@ export async function processIncomingProviderLead(input: IncomingProviderLeadInp
     { synced: false, skipped: true };
 
   if (providerConfig.autoPushErp) {
-    if (!resolvedProject || !(providerConfig.erpSourceName?.trim())) {
-      const errMsg = "Auto-ERP Push ON hai par Default Project / ERP Source Name missing hai.";
+    if (!tenDigit && !cleanEmail) {
+      await prisma.lead.update({
+        where: { id: lead.id },
+        data: {
+          erpSyncStatus: "SKIPPED",
+          erpLastError: "Auto-ERP skipped: optional payload did not include mobile/email.",
+        },
+      });
+      erpResult = { synced: false, skipped: true };
+    } else if (!resolvedProject) {
+      const errMsg = "Auto-ERP Push ON hai par Default Project / project_name missing hai.";
       await prisma.lead.update({
         where: { id: lead.id },
         data: { erpSyncStatus: "FAILED", erpLastError: errMsg },
@@ -361,9 +598,15 @@ export async function processIncomingProviderLead(input: IncomingProviderLeadInp
     } else {
       erpResult = await pushProviderLeadToStrategicErp(lead.id, {
         projectName: resolvedProject,
-        erpSource: providerConfig.erpSource,
-        erpSourceName: providerConfig.erpSourceName.trim(),
-        erpSourceDescription: providerConfig.erpSourceDescription || providerConfig.displayName,
+        erpSource: input.erpSource?.trim() || providerConfig.erpSource || "Digital Marketing",
+        erpSourceName:
+          input.erpSourceName?.trim() ||
+          providerConfig.erpSourceName?.trim() ||
+          providerConfig.displayName,
+        erpSourceDescription:
+          input.erpSourceDescription?.trim() ||
+          providerConfig.erpSourceDescription ||
+          providerConfig.displayName,
       });
     }
   }
@@ -372,6 +615,8 @@ export async function processIncomingProviderLead(input: IncomingProviderLeadInp
 
   return {
     accepted: true as const,
+    action: "CREATED" as const,
+    reason: "New provider lead created.",
     lead,
     providerConfig,
     erpResult,

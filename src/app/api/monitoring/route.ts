@@ -20,7 +20,14 @@ function maskName(name: string | null): string {
 
 export async function GET() {
   const sessionConnectionId = await getSessionConnectionId();
-  const leadScope = sessionConnectionId ? { connectionId: sessionConnectionId } : undefined;
+  const leadScope = sessionConnectionId
+    ? {
+        OR: [
+          { connectionId: sessionConnectionId },
+          { platform: { startsWith: "PROVIDER:" } },
+        ],
+      }
+    : undefined;
 
   const [
     webhookLogs,
@@ -46,8 +53,10 @@ export async function GET() {
     }),
     prisma.lead.findMany({
       where: {
-        ...(leadScope ?? {}),
-        OR: [{ erpInDlq: true }, { capiInDlq: true }],
+        AND: [
+          ...(leadScope ? [leadScope] : []),
+          { OR: [{ erpInDlq: true }, { capiInDlq: true }] },
+        ],
       },
       orderBy: { updatedAt: "desc" },
       take: 100,
@@ -71,8 +80,10 @@ export async function GET() {
     }),
     prisma.lead.findMany({
       where: {
-        ...(leadScope ?? {}),
-        OR: [{ erpSyncStatus: "FAILED" }, { capiSyncStatus: "FAILED" }],
+        AND: [
+          ...(leadScope ? [leadScope] : []),
+          { OR: [{ erpSyncStatus: "FAILED" }, { capiSyncStatus: "FAILED" }] },
+        ],
       },
       orderBy: { updatedAt: "desc" },
       take: 100,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeftRight,
@@ -222,6 +222,8 @@ export function LeadDashboardView() {
   const [cpListTargetFilter, setCpListTargetFilter] = useState("");
   const [cpListStatusFilter, setCpListStatusFilter] = useState("");
   const [cpListPage, setCpListPage] = useState(1);
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
     try {
@@ -248,6 +250,8 @@ export function LeadDashboardView() {
       if (capi) setCapiFilter(capi);
     } catch {
       // Ignore storage errors
+    } finally {
+      setFiltersHydrated(true);
     }
 
     const onPlatformChange = (ev: Event) => {
@@ -323,6 +327,7 @@ export function LeadDashboardView() {
 
   const loadLeads = useCallback(
     async (forceRefresh = false) => {
+      const seq = ++loadSeqRef.current;
       const params = new URLSearchParams({
         page: String(page),
         limit: "20",
@@ -341,7 +346,7 @@ export function LeadDashboardView() {
       const cacheKey = `leads:${params.toString()}`;
       if (!forceRefresh) {
         const cached = readClientCache<LeadsApiResponse>(cacheKey, 90_000);
-        if (cached) {
+        if (cached && seq === loadSeqRef.current) {
           setData(cached);
           setLoading(false);
         }
@@ -351,15 +356,17 @@ export function LeadDashboardView() {
       try {
         if (forceRefresh) params.set("refresh", "1");
         const res = await fetch(`/api/leads?${params.toString()}`);
-        if (res.ok) {
+        if (res.ok && seq === loadSeqRef.current) {
           const json = (await res.json()) as LeadsApiResponse;
           writeClientCache(cacheKey, json);
           setData(json);
           window.dispatchEvent(new CustomEvent("leadflow:updated"));
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === loadSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [
@@ -378,8 +385,9 @@ export function LeadDashboardView() {
   );
 
   useEffect(() => {
+    if (!filtersHydrated) return;
     void loadLeads(false);
-  }, [loadLeads]);
+  }, [filtersHydrated, loadLeads]);
 
   const loadCrossPitchOptions = useCallback(async () => {
     try {
@@ -1104,7 +1112,9 @@ export function LeadDashboardView() {
               label: "All Platforms",
               total: (data?.platformBreakdown ?? []).reduce((acc, p) => acc + p.total, 0),
             },
-            ...(data?.platformBreakdown ?? []),
+            ...(data?.platformBreakdown ?? []).filter(
+              (pl) => pl.total > 0 || platformFilter === pl.platform
+            ),
           ].map((pl) => {
             const active = platformFilter === pl.platform;
             return (

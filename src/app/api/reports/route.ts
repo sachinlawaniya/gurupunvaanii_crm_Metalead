@@ -105,17 +105,25 @@ export async function GET(request: NextRequest) {
     if (startDate) range.gte = startDate;
     if (endDate) range.lte = endDate;
 
-    const leadWhere: Prisma.LeadWhereInput = {
-      ...(sessionConnectionId ? { connectionId: sessionConnectionId } : {}),
-      ...(range.gte || range.lte
-        ? {
-            OR: [
-              { metaCreatedTime: range },
-              { metaCreatedTime: null, createdAt: range },
-            ],
-          }
-        : {}),
-    };
+    const leadWhereAnd: Prisma.LeadWhereInput[] = [];
+    if (sessionConnectionId) {
+      leadWhereAnd.push({
+        OR: [
+          { connectionId: sessionConnectionId },
+          { platform: { startsWith: "PROVIDER:" } },
+        ],
+      });
+    }
+    if (range.gte || range.lte) {
+      leadWhereAnd.push({
+        OR: [
+          { metaCreatedTime: range },
+          { metaCreatedTime: null, createdAt: range },
+        ],
+      });
+    }
+    const leadWhere: Prisma.LeadWhereInput =
+      leadWhereAnd.length > 0 ? { AND: leadWhereAnd } : {};
 
     const [allLeads, formMappings, erpProjects, statusEvents, webhookStats, latestRateLimit, websiteFetch] =
       await Promise.all([

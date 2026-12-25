@@ -621,6 +621,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <option value="META_WEBSITE">Meta — Website (UTM)</option>
                   <option value="GOOGLE_ADS">Google Ads — Website</option>
                   <option value="PROVIDERS">Providers (Kenyt / MCube / Partner)</option>
+                  {selectedPlatform.startsWith("PROVIDER:") && (
+                    <option value={selectedPlatform}>
+                      Provider — {selectedPlatform.slice(9)}
+                    </option>
+                  )}
                 </select>
               </div>
 
