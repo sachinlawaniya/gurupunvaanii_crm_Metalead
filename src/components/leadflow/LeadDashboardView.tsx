@@ -95,6 +95,43 @@ interface CrossPitchMappingOption {
   isActive: boolean;
 }
 
+interface CrossPitchedListRow {
+  id: string;
+  leadKey: string;
+  leadgenId: string;
+  recordOrigin: string;
+  leadName: string;
+  phone: string | null;
+  email: string | null;
+  campaignName: string | null;
+  fromProject: string | null;
+  targetProject: string;
+  erpSource: string;
+  erpSourceName: string;
+  erpSourceDescription: string;
+  erpStatus: SyncStatusValue;
+  erpLeadId: string | null;
+  erpError: string | null;
+  crossPitchedAt: string | null;
+  updatedAt: string;
+}
+
+interface CrossPitchedListResponse {
+  summary: {
+    totalRecords: number;
+    totalSynced: number;
+    totalFailed: number;
+    byTargetProject: Array<{ targetProject: string; count: number }>;
+  };
+  records: CrossPitchedListRow[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
 interface LeadDetail extends LeadRecord {
   events: Array<{
     id: string;
@@ -176,6 +213,14 @@ export function LeadDashboardView() {
   const [cpMappings, setCpMappings] = useState<CrossPitchMappingOption[]>([]);
   const [cpProjects, setCpProjects] = useState<string[]>([]);
   const [cpSubmitting, setCpSubmitting] = useState(false);
+
+  const [activeDashTab, setActiveDashTab] = useState<"leads" | "cross-pitched">("leads");
+  const [cpListData, setCpListData] = useState<CrossPitchedListResponse | null>(null);
+  const [cpListLoading, setCpListLoading] = useState(false);
+  const [cpListSearch, setCpListSearch] = useState("");
+  const [cpListTargetFilter, setCpListTargetFilter] = useState("");
+  const [cpListStatusFilter, setCpListStatusFilter] = useState("");
+  const [cpListPage, setCpListPage] = useState(1);
 
   useEffect(() => {
     try {
@@ -360,6 +405,80 @@ export function LeadDashboardView() {
     void loadCrossPitchOptions();
   }, [loadCrossPitchOptions]);
 
+  const loadCrossPitchedList = useCallback(
+    async (forceRefresh = false) => {
+      const params = new URLSearchParams({
+        page: String(cpListPage),
+        limit: "25",
+      });
+      if (cpListSearch.trim()) params.set("search", cpListSearch.trim());
+      if (cpListTargetFilter) params.set("targetProject", cpListTargetFilter);
+      if (cpListStatusFilter) params.set("erpStatus", cpListStatusFilter);
+
+      const cacheKey = `cross-pitch-list:${params.toString()}`;
+      if (!forceRefresh) {
+        const cached = readClientCache<CrossPitchedListResponse>(cacheKey, 90_000);
+        if (cached) {
+          setCpListData(cached);
+          setCpListLoading(false);
+        } else if (!cpListData) {
+          setCpListLoading(true);
+        }
+      }
+      setRefreshing(true);
+      try {
+        const res = await fetch(`/api/leads/cross-pitch?${params.toString()}`);
+        if (res.ok) {
+          const json = (await res.json()) as CrossPitchedListResponse;
+          writeClientCache(cacheKey, json);
+          setCpListData(json);
+        }
+      } finally {
+        setCpListLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [cpListPage, cpListSearch, cpListTargetFilter, cpListStatusFilter, cpListData]
+  );
+
+  useEffect(() => {
+    void loadCrossPitchedList(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cpListPage, cpListSearch, cpListTargetFilter, cpListStatusFilter]);
+
+  const handleRetryCrossPitchRecord = async (rec: CrossPitchedListRow) => {
+    if (busyId) return;
+    setBusyId(rec.leadKey);
+    try {
+      const res = await fetch("/api/leads/cross-pitch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          leadIds: [rec.leadKey],
+          targetProject: rec.targetProject,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        results?: Array<{ status: string; message: string }>;
+      };
+      if (!res.ok) throw new Error(json.error ?? "Retry failed");
+      const first = json.results?.[0];
+      showToast(
+        first?.message ?? "Cross-Pitch retried",
+        first?.status === "PUSHED" ? "ok" : "err"
+      );
+      clearClientCache("leads:");
+      clearClientCache("cross-pitch-list:");
+      clearClientCache("cross-pitch-mappings");
+      await Promise.all([loadLeads(true), loadCrossPitchedList(true)]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Retry failed", "err");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const openCrossPitchModal = (leadsToPitch: LeadRecord[]) => {
     if (leadsToPitch.length === 0) return;
     if (leadsToPitch.length === 1) {
@@ -450,9 +569,10 @@ export function LeadDashboardView() {
       setCpModalOpen(false);
       setSelectedIds([]);
       clearClientCache("leads:");
+      clearClientCache("cross-pitch-list:");
       clearClientCache("cross-pitch-mappings");
       clearClientCache("reports:");
-      await loadLeads(true);
+      await Promise.all([loadLeads(true), loadCrossPitchedList(true)]);
       if (selectedLead && cpTargetIds.includes(selectedLead.id)) {
         await openLeadDetail(selectedLead.id);
       }
@@ -601,7 +721,11 @@ export function LeadDashboardView() {
           <button
             type="button"
             disabled={refreshing}
-            onClick={() => void loadLeads(true)}
+            onClick={() =>
+              void (activeDashTab === "cross-pitched"
+                ? loadCrossPitchedList(true)
+                : loadLeads(true))
+            }
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -609,6 +733,57 @@ export function LeadDashboardView() {
           </button>
         }
       />
+
+      {/* Dashboard Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E0D5] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveDashTab("leads")}
+          className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors ${
+            activeDashTab === "leads"
+              ? "border-[#2E3133] bg-[#FFF5E8] text-[#B8660C] shadow-xs"
+              : "border-[#E5E0D5] bg-white text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+          }`}
+        >
+          <span>All Leads</span>
+          {data?.pagination.total !== undefined && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold tabular-nums ${
+                activeDashTab === "leads"
+                  ? "bg-[#D97D16] text-white"
+                  : "bg-[#F4EFE4] text-[#666A6E]"
+              }`}
+            >
+              {data.pagination.total}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveDashTab("cross-pitched");
+            void loadCrossPitchedList(false);
+          }}
+          className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors ${
+            activeDashTab === "cross-pitched"
+              ? "border-[#2E3133] bg-[#FFF5E8] text-[#B8660C] shadow-xs"
+              : "border-[#E5E0D5] bg-white text-[#666A6E] hover:bg-[#FAF8F3] hover:text-[#2E3133]"
+          }`}
+        >
+          <ArrowLeftRight className="h-3.5 w-3.5" />
+          <span>Cross-Pitched</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold tabular-nums ${
+              activeDashTab === "cross-pitched"
+                ? "bg-[#D97D16] text-white"
+                : "bg-[#ECFDF5] text-[#059669]"
+            }`}
+          >
+            {cpListData?.summary.totalSynced ?? 0}
+          </span>
+        </button>
+      </div>
 
       {toast && (
         <div
@@ -627,6 +802,295 @@ export function LeadDashboardView() {
         </div>
       )}
 
+      {activeDashTab === "cross-pitched" ? (
+        <div className="space-y-5">
+          {/* Summary KPI Row */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#059669]">
+                Total Cross-Pitched (Synced)
+              </div>
+              <div className="mt-2 text-3xl font-bold text-[#059669] tabular-nums">
+                {cpListData?.summary.totalSynced ?? 0}
+              </div>
+              <div className="mt-1 text-xs text-[#065F46]">
+                One-time locked &amp; delivered to StrategicERP
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E5E0D5] bg-white p-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#666A6E]">
+                Target Projects Active
+              </div>
+              <div className="mt-2 text-3xl font-bold text-[#D97D16] tabular-nums">
+                {cpListData?.summary.byTargetProject.length ?? 0}
+              </div>
+              <div className="mt-1 truncate text-xs text-[#666A6E]">
+                {(cpListData?.summary.byTargetProject ?? [])
+                  .slice(0, 3)
+                  .map(
+                    (b) =>
+                      `${b.targetProject.replace(/^Guru Punvaanii\s+/i, "")}: ${b.count}`
+                  )
+                  .join(" • ") || "No cross-pitches yet"}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#E11D48]">
+                Failed / Retryable
+              </div>
+              <div className="mt-2 text-3xl font-bold text-[#E11D48] tabular-nums">
+                {cpListData?.summary.totalFailed ?? 0}
+              </div>
+              <div className="mt-1 text-xs text-[#E11D48]">
+                Retry allowed until ERP returns Success
+              </div>
+            </div>
+          </div>
+
+          <SectionCard>
+            {/* Target Project Pills */}
+            {(cpListData?.summary.byTargetProject ?? []).length > 0 && (
+              <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-[#E5E0D5] pb-3">
+                <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-[#666A6E]">
+                  Target Project:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCpListPage(1);
+                    setCpListTargetFilter("");
+                  }}
+                  className={`rounded-lg border px-3 py-1 text-xs font-semibold ${
+                    cpListTargetFilter === ""
+                      ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C]"
+                      : "border-[#E5E0D5] bg-white text-[#666A6E] hover:text-[#2E3133]"
+                  }`}
+                >
+                  All ({cpListData?.summary.totalSynced ?? 0})
+                </button>
+                {(cpListData?.summary.byTargetProject ?? []).map((item) => {
+                  const active = cpListTargetFilter === item.targetProject;
+                  return (
+                    <button
+                      key={item.targetProject}
+                      type="button"
+                      onClick={() => {
+                        setCpListPage(1);
+                        setCpListTargetFilter(active ? "" : item.targetProject);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold ${
+                        active
+                          ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C]"
+                          : "border-[#E5E0D5] bg-white text-[#666A6E] hover:text-[#2E3133]"
+                      }`}
+                    >
+                      <span>{item.targetProject}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                          active
+                            ? "bg-[#D97D16] text-white"
+                            : "bg-[#F4EFE4] text-[#2E3133]"
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Filters */}
+            <div className="mb-4 flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[220px] flex-1">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#666A6E]" />
+                <input
+                  type="text"
+                  value={cpListSearch}
+                  onChange={(e) => {
+                    setCpListPage(1);
+                    setCpListSearch(e.target.value);
+                  }}
+                  placeholder="Search lead name, phone, ID, source name, ERP ref..."
+                  className="w-full rounded-lg border border-[#E5E0D5] bg-white py-2 pl-9 pr-3 text-sm text-[#2E3133] placeholder-[#666A6E] focus:border-[#D97D16] focus:outline-none"
+                />
+              </div>
+
+              <select
+                aria-label="Filter cross-pitched status"
+                value={cpListStatusFilter}
+                onChange={(e) => {
+                  setCpListPage(1);
+                  setCpListStatusFilter(e.target.value);
+                }}
+                className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+              >
+                <option value="">All ERP Statuses</option>
+                <option value="SYNCED">SYNCED (1-Time Locked)</option>
+                <option value="FAILED">FAILED (Retryable)</option>
+              </select>
+            </div>
+
+            {cpListLoading && !cpListData ? (
+              <TableSkeleton rows={6} cols={6} />
+            ) : (cpListData?.records ?? []).length === 0 ? (
+              <EmptyState
+                title="No cross-pitched leads found"
+                description="Go to All Leads tab, select a lead or multiple leads via checkbox, and click Cross-Pitch."
+                actionLabel="Back to All Leads"
+                onAction={() => setActiveDashTab("leads")}
+              />
+            ) : (
+              <HorizontalScrollTable watchKey={cpListData?.records.length ?? 0}>
+                <table className="w-full min-w-[860px] text-left text-[13px]">
+                  <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-[11px] font-semibold uppercase tracking-wide text-[#666A6E]">
+                    <tr>
+                      <th className="px-3 py-2.5">Cross-Pitched On</th>
+                      <th className="px-3 py-2.5">Lead</th>
+                      <th className="px-3 py-2.5">Phone</th>
+                      <th className="px-3 py-2.5">From → Target Project</th>
+                      <th className="px-3 py-2.5">ERP Source &amp; Name</th>
+                      <th className="px-3 py-2.5">ERP Status</th>
+                      <th className="px-3 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E0D5]">
+                    {(cpListData?.records ?? []).map((rec) => {
+                      const dt = new Date(rec.crossPitchedAt ?? rec.updatedAt);
+                      return (
+                        <tr key={rec.id} className="hover:bg-[#FAF8F3]">
+                          <td className="whitespace-nowrap px-3 py-2.5 text-xs text-[#2E3133]">
+                            <div className="font-medium">
+                              {dt.toLocaleDateString("en-IN", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              })}
+                            </div>
+                            <div className="text-[11px] text-[#666A6E] tabular-nums">
+                              {dt.toLocaleTimeString("en-IN", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </div>
+                          </td>
+
+                          <td className="w-[190px] max-w-[190px] overflow-hidden px-3 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => void openLeadDetail(rec.leadKey)}
+                              className="group flex w-full max-w-full min-w-0 items-start gap-2 text-left"
+                            >
+                              <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FFF5E8] text-[10px] font-bold text-[#B8660C] transition-colors group-hover:bg-[#D97D16] group-hover:text-white">
+                                {getInitials(rec.leadName)}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="break-words font-semibold leading-snug text-[#2E3133] group-hover:text-[#D97D16]">
+                                  {rec.leadName}
+                                </div>
+                                <div className="mt-0.5 break-all font-mono text-[10px] leading-tight text-[#666A6E]">
+                                  {rec.leadgenId}
+                                </div>
+                              </div>
+                            </button>
+                          </td>
+
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs font-medium text-[#2E3133]">
+                            {rec.phone ?? "—"}
+                          </td>
+
+                          <td className="px-3 py-2.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-[#F4EFE4] px-2 py-0.5 font-medium text-[#666A6E]">
+                                {rec.fromProject ?? "Unmapped"}
+                              </span>
+                              <span className="text-[#D97D16] font-bold">→</span>
+                              <span className="rounded border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-bold text-[#B8660C]">
+                                {rec.targetProject}
+                              </span>
+                            </div>
+                          </td>
+
+                          <td className="px-3 py-2.5 text-xs">
+                            <div className="font-semibold text-[#2E3133]">{rec.erpSource}</div>
+                            <div className="font-mono text-[11px] text-[#666A6E]">
+                              {rec.erpSourceName}
+                            </div>
+                          </td>
+
+                          <td className="px-3 py-2.5">
+                            <SyncStatusBadge
+                              status={rec.erpStatus}
+                              error={rec.erpError}
+                            />
+                            {rec.erpLeadId && (
+                              <div className="mt-1 font-mono text-[10px] text-[#059669]">
+                                Ref: {rec.erpLeadId}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {rec.erpStatus === "FAILED" && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === rec.leadKey}
+                                  onClick={() => void handleRetryCrossPitchRecord(rec)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#D97D16] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                                >
+                                  <RefreshCw className="h-3 w-3" />
+                                  Retry
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void openLeadDetail(rec.leadKey)}
+                                className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#2E3133] hover:bg-[#FAF8F3]"
+                              >
+                                Details
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </HorizontalScrollTable>
+            )}
+
+            {cpListData && cpListData.pagination.totalPages > 1 && (
+              <div className="mt-4 flex items-center justify-between border-t border-[#E5E0D5] pt-4 text-xs text-[#666A6E]">
+                <span>
+                  Page {cpListData.pagination.page} of {cpListData.pagination.totalPages} (
+                  {cpListData.pagination.total} records)
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={cpListPage <= 1}
+                    onClick={() => setCpListPage((p) => p - 1)}
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-40"
+                  >
+                    Prev
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cpListPage >= cpListData.pagination.totalPages}
+                    onClick={() => setCpListPage((p) => p + 1)}
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </SectionCard>
+        </div>
+      ) : (
       <SectionCard>
         {/* Prominent Platform Switcher Toggle Bar */}
         <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-[#E5E0D5] pb-3">
@@ -1185,6 +1649,7 @@ export function LeadDashboardView() {
           </div>
         )}
       </SectionCard>
+      )}
 
       {/* Lead Detail Drawer */}
       {selectedLead && (

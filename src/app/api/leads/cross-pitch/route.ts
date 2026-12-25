@@ -28,6 +28,141 @@ export interface CrossPitchItemResult {
   erpLeadId?: string | null;
 }
 
+export async function GET(request: NextRequest) {
+  try {
+    await ensureCrossPitchTables();
+    const { searchParams } = new URL(request.url);
+    const search = searchParams.get("search")?.trim().toLowerCase() ?? "";
+    const targetProjectFilter = searchParams.get("targetProject")?.trim() ?? "";
+    const erpStatusFilter = searchParams.get("erpStatus")?.trim().toUpperCase() ?? "";
+    const page = Math.max(1, Number(searchParams.get("page") ?? "1"));
+    const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") ?? "25")));
+
+    const allRecords = await prisma.crossPitchRecord.findMany({
+      orderBy: [{ crossPitchedAt: "desc" }, { updatedAt: "desc" }],
+    });
+
+    const metaKeys = allRecords
+      .filter((r) => r.recordOrigin !== "WEBSITE_MYSQL")
+      .map((r) => r.leadKey);
+    const hasWebKeys = allRecords.some((r) => r.recordOrigin === "WEBSITE_MYSQL");
+
+    const [metaLeads, webFetch] = await Promise.all([
+      metaKeys.length > 0
+        ? prisma.lead.findMany({
+            where: { id: { in: metaKeys } },
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+              phone10Digit: true,
+              email: true,
+              campaignName: true,
+              platform: true,
+            },
+          })
+        : Promise.resolve([]),
+      hasWebKeys
+        ? fetchAllWebsiteLeadsSafe()
+        : Promise.resolve({ leads: [] as NormalizedWebsiteLead[], warning: null }),
+    ]);
+
+    const metaById = new Map(metaLeads.map((m) => [m.id, m]));
+    const webById = new Map(webFetch.leads.map((w) => [w.id, w]));
+
+    const targetMap = new Map<string, number>();
+    let totalSynced = 0;
+    let totalFailed = 0;
+
+    const enriched = allRecords.map((r) => {
+      const m = metaById.get(r.leadKey);
+      const w = webById.get(r.leadKey);
+      if (r.erpStatus === "SYNCED" && r.crossPitchedAt) {
+        totalSynced += 1;
+        targetMap.set(r.targetProject, (targetMap.get(r.targetProject) ?? 0) + 1);
+      } else if (r.erpStatus === "FAILED") {
+        totalFailed += 1;
+      }
+
+      return {
+        id: r.id,
+        leadKey: r.leadKey,
+        leadgenId: r.leadgenId ?? r.leadKey,
+        recordOrigin: r.recordOrigin,
+        leadName: m?.name ?? w?.name ?? "Unnamed Lead",
+        phone: m?.phone ?? m?.phone10Digit ?? w?.phone ?? w?.phone10Digit ?? null,
+        email: m?.email ?? w?.email ?? null,
+        campaignName: m?.campaignName ?? w?.campaignName ?? null,
+        fromProject: r.fromProject,
+        targetProject: r.targetProject,
+        erpSource: r.erpSource,
+        erpSourceName: r.erpSourceName,
+        erpSourceDescription: r.erpSourceDescription,
+        erpStatus: r.erpStatus,
+        erpLeadId: r.erpLeadId,
+        erpError: r.erpError,
+        crossPitchedAt: r.crossPitchedAt ? r.crossPitchedAt.toISOString() : null,
+        updatedAt: r.updatedAt.toISOString(),
+      };
+    });
+
+    const filtered = enriched.filter((item) => {
+      if (
+        targetProjectFilter &&
+        item.targetProject.toLowerCase() !== targetProjectFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (erpStatusFilter && item.erpStatus !== erpStatusFilter) {
+        return false;
+      }
+      if (search) {
+        const hay = [
+          item.leadName,
+          item.phone,
+          item.email,
+          item.leadgenId,
+          item.fromProject,
+          item.targetProject,
+          item.erpSourceName,
+          item.erpLeadId,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    const totalFiltered = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalFiltered / limit));
+    const safePage = Math.min(page, totalPages);
+    const paged = filtered.slice((safePage - 1) * limit, safePage * limit);
+
+    return NextResponse.json({
+      summary: {
+        totalRecords: allRecords.length,
+        totalSynced,
+        totalFailed,
+        byTargetProject: Array.from(targetMap.entries())
+          .map(([targetProject, count]) => ({ targetProject, count }))
+          .sort((a, b) => b.count - a.count),
+      },
+      records: paged,
+      pagination: {
+        page: safePage,
+        limit,
+        total: totalFiltered,
+        totalPages,
+      },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to load Cross-Pitched leads";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     await ensureCrossPitchTables();
