@@ -9,6 +9,396 @@ import { logger } from "@/lib/logger";
 
 export const CAPI_PAUSE_SETTING_KEY = "capi_auto_push_paused";
 export const ERP_WEBHOOK_KEY_SETTING_KEY = "erp_webhook_require_key";
+export type ErpRuleType = "STATUS" | "ANALYSIS_PARAMETER";
+
+const STATUS_ALIASES: Record<string, string[]> = {
+  "sent to inquiry": [
+    "sent to inquiry",
+    "send to enquiry",
+    "send to inquiry",
+    "sent to enquiry",
+    "send to inquriy",
+  ],
+  "site visit schedule": [
+    "site visit schedule",
+    "site visit scheduled",
+    "site schedule visit",
+  ],
+  "site visit cancel": [
+    "site visit cancel",
+    "site visit cancelled",
+    "site visit canceled",
+  ],
+};
+
+const PARAM_ALIASES: Record<string, string[]> = {
+  "1st rnr": ["1st rnr", "rnr 1", "rnr1"],
+  "2nd rnr": ["2nd rnr", "rnr 2", "rnr2"],
+  "3rd rnr": ["3rd rnr", "rnr 3", "rnr3"],
+  "site visit schedule": ["site visit schedule", "site visit scheduled", "site schedule visit"],
+  "inventory issue": ["inventory issue", "inventory mismatch"],
+};
+
+export function findErpRuleInList(
+  rules: ErpStatusRuleWithFlags[],
+  label: string,
+  ruleType: ErpRuleType
+): ErpStatusRuleWithFlags | null {
+  const clean = label.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!clean) return null;
+
+  const exact = rules.find(
+    (r) =>
+      r.ruleType === ruleType &&
+      r.erpStatus.trim().toLowerCase().replace(/\s+/g, " ") === clean
+  );
+  if (exact) return exact;
+
+  const aliasTable = ruleType === "STATUS" ? STATUS_ALIASES : PARAM_ALIASES;
+  for (const variants of Object.values(aliasTable)) {
+    if (variants.includes(clean)) {
+      const aliasHit = rules.find(
+        (r) =>
+          r.ruleType === ruleType &&
+          variants.includes(r.erpStatus.trim().toLowerCase().replace(/\s+/g, " "))
+      );
+      if (aliasHit) return aliasHit;
+    }
+  }
+  return null;
+}
+
+const DIRECT_STATUS_DEFAULT_NAMES = new Set([
+  "interested",
+  "not interested",
+  "draft",
+  "site visit schedule",
+  "site visit scheduled",
+  "site visit pending",
+  "site visit cancel",
+  "site visit cancelled",
+  "site visit done",
+  "sent to inquiry",
+  "send to enquiry",
+  "qualified",
+  "booked",
+  "converted",
+  "won",
+  "follow up",
+]);
+
+let erpRulesMigrated = false;
+
+export async function ensureErpStatusRuleColumns(): Promise<void> {
+  if (erpRulesMigrated) return;
+  try {
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "erp_status_rules"
+      ADD COLUMN IF NOT EXISTS "ruleType" TEXT NOT NULL DEFAULT 'ANALYSIS_PARAMETER';
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "erp_status_rules"
+      ADD COLUMN IF NOT EXISTS "checkAnalysisParam" BOOLEAN NOT NULL DEFAULT false;
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "erp_status_rules"
+      DROP CONSTRAINT IF EXISTS "erp_status_rules_erpStatus_key";
+    `);
+    await prisma.$executeRawUnsafe(`
+      DROP INDEX IF EXISTS "erp_status_rules_erpStatus_key";
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE UNIQUE INDEX IF NOT EXISTS "erp_status_rules_erpStatus_ruleType_key"
+      ON "erp_status_rules"("erpStatus", "ruleType");
+    `);
+
+    const migrationKey = "erp_rules_split_v2";
+    const existingMig = await prisma.appSetting.findUnique({
+      where: { key: migrationKey },
+    });
+    if (!existingMig) {
+      const existingRows = await prisma.$queryRaw<
+        Array<{ id: string; erpStatus: string; description: string | null }>
+      >`SELECT "id", "erpStatus", "description" FROM "erp_status_rules"`;
+
+      // Move old direct statuses out of ANALYSIS_PARAMETER unless clearly marked as Analysis Parameter
+      for (const row of existingRows) {
+        const lower = row.erpStatus.trim().toLowerCase();
+        const desc = row.description ?? "";
+        const isParamDesc = desc.includes("Analysis Parameter");
+        const isDirect =
+          !isParamDesc &&
+          (DIRECT_STATUS_DEFAULT_NAMES.has(lower) ||
+            desc.startsWith("Direct Status") ||
+            desc.startsWith("Open ERP") ||
+            desc.startsWith("Auto-discovered Status") ||
+            desc.includes("Site visit") ||
+            desc.includes("Unit booked") ||
+            desc.includes("Explicitly marked") ||
+            desc.includes("Deal closed") ||
+            desc.includes("Ongoing follow-up") ||
+            desc.includes("Customer visited"));
+
+        if (isDirect) {
+          const checkParam = lower === "interested" || lower === "not interested" || lower === "follow up";
+          await prisma.$executeRaw`
+            UPDATE "erp_status_rules"
+            SET "ruleType" = 'STATUS', "checkAnalysisParam" = ${checkParam}
+            WHERE "id" = ${row.id}
+          `;
+        }
+      }
+
+      // Sync exact business rules requested for Direct Statuses & key Analysis Parameters
+      const syncRule = async (r: {
+        erpStatus: string;
+        ruleType: ErpRuleType;
+        checkAnalysisParam: boolean;
+        crmStage: LeadStatus;
+        metaQualify: boolean;
+        projectQualify: boolean;
+        isJunk: boolean;
+        sendToCapi: boolean;
+        capiEventName: string;
+        description: string;
+      }) => {
+        const newId = `c${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+        await prisma.$executeRaw`
+          INSERT INTO "erp_status_rules" (
+            "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+            "metaQualify", "projectQualify", "isJunk", "sendToCapi",
+            "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+          )
+          VALUES (
+            ${newId}, ${r.erpStatus}, ${r.ruleType}, ${r.checkAnalysisParam},
+            ${r.crmStage}::"LeadStatus", ${r.metaQualify}, ${r.projectQualify},
+            ${r.isJunk}, ${r.sendToCapi}, ${r.capiEventName}, ${r.description},
+            true, NOW(), NOW()
+          )
+          ON CONFLICT ("erpStatus", "ruleType") DO UPDATE SET
+            "checkAnalysisParam" = EXCLUDED."checkAnalysisParam",
+            "crmStage" = EXCLUDED."crmStage",
+            "metaQualify" = EXCLUDED."metaQualify",
+            "projectQualify" = EXCLUDED."projectQualify",
+            "isJunk" = EXCLUDED."isJunk",
+            "sendToCapi" = EXCLUDED."sendToCapi",
+            "capiEventName" = EXCLUDED."capiEventName",
+            "description" = EXCLUDED."description",
+            "updatedAt" = NOW()
+        `;
+      };
+
+      const authoritativeRules: Array<Parameters<typeof syncRule>[0]> = [
+        {
+          erpStatus: "Draft",
+          ruleType: "STATUS",
+          checkAnalysisParam: false,
+          crmStage: "RAW",
+          metaQualify: false,
+          projectQualify: false,
+          isJunk: false,
+          sendToCapi: false,
+          capiEventName: "QualifiedLead",
+          description: "Direct Status: Draft — stays IN PROGRESS, CAPI OFF",
+        },
+        {
+          erpStatus: "Interested",
+          ruleType: "STATUS",
+          checkAnalysisParam: true,
+          crmStage: "RAW",
+          metaQualify: false,
+          projectQualify: false,
+          isJunk: false,
+          sendToCapi: false,
+          capiEventName: "QualifiedLead",
+          description: "Direct Status: Checks Analysis Parameter (RNR / Interest / Mismatch)",
+        },
+        {
+          erpStatus: "Site Visit Schedule",
+          ruleType: "STATUS",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: false,
+          projectQualify: true,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Direct Status: Site Visit Schedule — Meta Qualify + Project Qualify",
+        },
+        {
+          erpStatus: "Site Visit Scheduled",
+          ruleType: "STATUS",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: false,
+          projectQualify: true,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Direct Status: Site Visit Scheduled — Meta Qualify + Project Qualify",
+        },
+        {
+          erpStatus: "Site Visit Pending",
+          ruleType: "STATUS",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: true,
+          projectQualify: false,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Direct Status: Site Visit Pending — Meta Qualify only (not Project Qualify)",
+        },
+        {
+          erpStatus: "Site Visit Cancel",
+          ruleType: "STATUS",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: true,
+          projectQualify: false,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Direct Status: Site Visit Cancel — Meta Qualify only (not Project Qualify)",
+        },
+        {
+          erpStatus: "Not Interested",
+          ruleType: "STATUS",
+          checkAnalysisParam: true,
+          crmStage: "DISQUALIFIED",
+          metaQualify: false,
+          projectQualify: false,
+          isJunk: false,
+          sendToCapi: false,
+          capiEventName: "QualifiedLead",
+          description: "Direct Status: Checks Analysis Parameter; if none of 3 flags set, marks Not Interested",
+        },
+        {
+          erpStatus: "Sent to Inquiry",
+          ruleType: "STATUS",
+          checkAnalysisParam: false,
+          crmStage: "CONVERTED",
+          metaQualify: false,
+          projectQualify: true,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "Purchase",
+          description: "Direct Status: Sent to Inquiry — Direct CONVERTED (Purchase)",
+        },
+        {
+          erpStatus: "Send to Enquiry",
+          ruleType: "STATUS",
+          checkAnalysisParam: false,
+          crmStage: "CONVERTED",
+          metaQualify: false,
+          projectQualify: true,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "Purchase",
+          description: "Direct Status: Send to Enquiry — Direct CONVERTED (Purchase)",
+        },
+        {
+          erpStatus: "Interested",
+          ruleType: "ANALYSIS_PARAMETER",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: false,
+          projectQualify: true,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Analysis Parameter: Interested — Qualified",
+        },
+        {
+          erpStatus: "Site Visit Schedule",
+          ruleType: "ANALYSIS_PARAMETER",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: false,
+          projectQualify: true,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Analysis Parameter: Site Visit Schedule — Meta Qualify + Project Qualify",
+        },
+        {
+          erpStatus: "Inventory Issue",
+          ruleType: "ANALYSIS_PARAMETER",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: true,
+          projectQualify: false,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Analysis Parameter: Inventory Issue/Mismatch — Meta Qualify only",
+        },
+        {
+          erpStatus: "Location Mismatch",
+          ruleType: "ANALYSIS_PARAMETER",
+          checkAnalysisParam: false,
+          crmStage: "QUALIFIED",
+          metaQualify: true,
+          projectQualify: false,
+          isJunk: false,
+          sendToCapi: true,
+          capiEventName: "QualifiedLead",
+          description: "Analysis Parameter: Location Mismatch — Meta Qualify only",
+        },
+      ];
+
+      for (const item of authoritativeRules) {
+        await syncRule(item);
+      }
+
+      await prisma.appSetting.upsert({
+        where: { key: migrationKey },
+        create: { key: migrationKey, value: "true" },
+        update: { value: "true" },
+      });
+    }
+
+      const migrationKeyV3 = "erp_rules_auto_meta_capi_v3";
+      const existingV3 = await prisma.appSetting.findUnique({
+        where: { key: migrationKeyV3 },
+      });
+      if (!existingV3) {
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules"
+          SET "sendToCapi" = true, "updatedAt" = NOW()
+          WHERE ("metaQualify" = true OR "projectQualify" = true)
+            AND "isJunk" = false AND "checkAnalysisParam" = false AND "sendToCapi" = false;
+        `);
+        await prisma.appSetting.upsert({
+          where: { key: migrationKeyV3 },
+          create: { key: migrationKeyV3, value: "true" },
+          update: { value: "true" },
+        });
+      }
+
+      // Enforce single-checkbox dashboard view: Project Qualify rules keep Meta Qualify empty in UI while CAPI stays ON
+      const migrationKeyV4 = "erp_rules_single_check_v4";
+      const existingV4 = await prisma.appSetting.findUnique({
+        where: { key: migrationKeyV4 },
+      });
+      if (!existingV4) {
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules"
+          SET "metaQualify" = false, "sendToCapi" = true, "updatedAt" = NOW()
+          WHERE "projectQualify" = true AND "isJunk" = false AND "checkAnalysisParam" = false;
+        `);
+        await prisma.appSetting.upsert({
+          where: { key: migrationKeyV4 },
+          create: { key: migrationKeyV4, value: "true" },
+          update: { value: "true" },
+        });
+      }
+
+    erpRulesMigrated = true;
+  } catch {
+    // Allow callers to surface DB connectivity issues cleanly
+  }
+}
 
 export async function isCapiAutoPushPaused(): Promise<boolean> {
   const row = await prisma.appSetting.findUnique({
@@ -78,17 +468,17 @@ const CROSS_PROJECT_OR_MISMATCH_PARAMS = new Set([
   "property mismatch",
 ]);
 
-export function defaultFlagsForRule(erpStatus: string, crmStage: LeadStatus, sendToCapi: boolean) {
+export function defaultFlagsForRule(erpStatus: string, crmStage: LeadStatus, _sendToCapi: boolean) {
   if (crmStage === "DISQUALIFIED") {
     return { metaQualify: false, projectQualify: false, isJunk: true };
   }
   if (crmStage === "CONVERTED") {
-    return { metaQualify: true, projectQualify: true, isJunk: false };
+    return { metaQualify: false, projectQualify: true, isJunk: false };
   }
   if (crmStage === "QUALIFIED") {
     const isCrossOrMismatch = CROSS_PROJECT_OR_MISMATCH_PARAMS.has(erpStatus.trim().toLowerCase());
     return {
-      metaQualify: sendToCapi || true,
+      metaQualify: isCrossOrMismatch,
       projectQualify: !isCrossOrMismatch,
       isJunk: false,
     };
@@ -98,114 +488,209 @@ export function defaultFlagsForRule(erpStatus: string, crmStage: LeadStatus, sen
 
 export const DEFAULT_ERP_STATUS_RULES: Array<{
   erpStatus: string;
+  ruleType: ErpRuleType;
+  checkAnalysisParam?: boolean;
   crmStage: LeadStatus;
+  metaQualify?: boolean;
+  projectQualify?: boolean;
+  isJunk?: boolean;
   sendToCapi: boolean;
   capiEventName: string;
   description: string;
 }> = [
-  // Exact StrategicERP Analysis Parameter Master (Qualified = TRUE & Pushed to Meta = TRUE)
+  // StrategicERP Analysis Parameters
   {
     erpStatus: "Just Exploring",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Re-Open",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
+  },
+  {
+    erpStatus: "Site Visit Schedule",
+    ruleType: "ANALYSIS_PARAMETER",
+    crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Analysis Parameter: Site Visit Schedule — Meta Qualify + Project Qualify",
   },
   {
     erpStatus: "Site Visited",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
-    erpStatus: "Plan Dropped",
+    erpStatus: "Interested",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Analysis Parameter: Interested — Qualified",
+  },
+  {
+    erpStatus: "Plan Dropped",
+    ruleType: "ANALYSIS_PARAMETER",
+    crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Looking for commercial property",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Cross Pitched to Other GPP Project",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Immediate Possession",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Booked in other project",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Investment",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Pre Launch",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Inventory Issue",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
+    description: "Analysis Parameter: Inventory Issue/Mismatch — Meta Qualify only",
   },
   {
     erpStatus: "Booked In Other GPP Project",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Price mismatch",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Qualified: TRUE • Push to Meta: TRUE",
   },
   {
     erpStatus: "Property Mismatch",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter (Inactive in ERP) • Qualified: TRUE • Push to Meta: TRUE",
+    description: "Analysis Parameter (Inactive in ERP) • Meta Qualify only",
+  },
+  {
+    erpStatus: "Location Mismatch",
+    ruleType: "ANALYSIS_PARAMETER",
+    crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Analysis Parameter: Location Mismatch — Meta Qualify only",
   },
 
-  // Exact StrategicERP Analysis Parameter Master (Pushed to Meta = FALSE)
+  // RNR / Follow-Up Analysis Parameters (Push to Meta = FALSE)
   {
     erpStatus: "Call Disconnected",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -213,6 +698,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "1st RNR",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -220,6 +706,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "2nd RNR",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -227,6 +714,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "3rd RNR",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -234,6 +722,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "RNR",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -241,6 +730,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "Continues RNR",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -248,6 +738,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "Didn't Disclose",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -255,6 +746,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "In Progress",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "RAW",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
@@ -262,164 +754,289 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
   },
   {
     erpStatus: "Channel Partner Enquiry",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "DISQUALIFIED",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter • Push to Meta: FALSE",
+    description: "Analysis Parameter • Junk • Push to Meta: FALSE",
   },
   {
     erpStatus: "Duplicate Lead",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "DISQUALIFIED",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter • Push to Meta: FALSE",
+    description: "Analysis Parameter • Junk • Push to Meta: FALSE",
   },
   {
     erpStatus: "Marketing Enquiry",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "DISQUALIFIED",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter • Push to Meta: FALSE",
+    description: "Analysis Parameter • Junk • Push to Meta: FALSE",
   },
   {
     erpStatus: "Junk Lead",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "DISQUALIFIED",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter • Push to Meta: FALSE",
+    description: "Analysis Parameter • Junk • Push to Meta: FALSE",
   },
   {
     erpStatus: "Not Interested",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "DISQUALIFIED",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter (Inactive in ERP) • Push to Meta: FALSE",
-  },
-  {
-    erpStatus: "Location Mismatch",
-    crmStage: "DISQUALIFIED",
-    sendToCapi: false,
-    capiEventName: "QualifiedLead",
-    description: "Analysis Parameter • Push to Meta: FALSE",
+    description: "Analysis Parameter (Inactive in ERP) • Junk • Push to Meta: FALSE",
   },
   {
     erpStatus: "Wrong Number",
+    ruleType: "ANALYSIS_PARAMETER",
     crmStage: "DISQUALIFIED",
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Analysis Parameter • Push to Meta: FALSE",
+    description: "Analysis Parameter • Junk • Push to Meta: FALSE",
   },
 
-  // Standard ERP Lead Stages & Conversions
+  // Authoritative StrategicERP Direct Statuses
   {
-    erpStatus: "Interested",
+    erpStatus: "Draft",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
     crmStage: "RAW",
+    metaQualify: false,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Open ERP follow-up bucket (includes RNR) — wait for Analysis Parameter or Milestone Status",
+    description: "Direct Status: Draft — stays IN PROGRESS, CAPI OFF",
+  },
+  {
+    erpStatus: "Interested",
+    ruleType: "STATUS",
+    checkAnalysisParam: true,
+    crmStage: "RAW",
+    metaQualify: false,
+    projectQualify: false,
+    isJunk: false,
+    sendToCapi: false,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Checks Analysis Parameter (RNR / Interest / Mismatch)",
+  },
+  {
+    erpStatus: "Site Visit Schedule",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Site Visit Schedule — Meta Qualify + Project Qualify",
   },
   {
     erpStatus: "Site Visit Scheduled",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
     crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
-    description: "Site visit booked in StrategicERP",
-  },
-  {
-    erpStatus: "Site Visit Done",
-    crmStage: "QUALIFIED",
-    sendToCapi: true,
-    capiEventName: "QualifiedLead",
-    description: "Customer visited the project site",
-  },
-  {
-    erpStatus: "Qualified",
-    crmStage: "QUALIFIED",
-    sendToCapi: true,
-    capiEventName: "QualifiedLead",
-    description: "Explicitly marked Qualified in ERP",
-  },
-  {
-    erpStatus: "Booked",
-    crmStage: "CONVERTED",
-    sendToCapi: true,
-    capiEventName: "Purchase",
-    description: "Unit booked / converted in ERP",
-  },
-  {
-    erpStatus: "Converted",
-    crmStage: "CONVERTED",
-    sendToCapi: true,
-    capiEventName: "Purchase",
-    description: "Explicitly marked Converted in ERP",
-  },
-  {
-    erpStatus: "Won",
-    crmStage: "CONVERTED",
-    sendToCapi: true,
-    capiEventName: "Purchase",
-    description: "Deal closed / won in ERP",
-  },
-  {
-    erpStatus: "Follow Up",
-    crmStage: "RAW",
-    sendToCapi: false,
-    capiEventName: "QualifiedLead",
-    description: "Ongoing follow-up — not yet qualified for CAPI",
-  },
-  {
-    erpStatus: "Draft",
-    crmStage: "RAW",
-    sendToCapi: false,
-    capiEventName: "QualifiedLead",
-    description: "Direct Status: Draft entry in ERP — exclude from CAPI",
+    description: "Direct Status: Site Visit Scheduled — Meta Qualify + Project Qualify",
   },
   {
     erpStatus: "Site Visit Pending",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
     crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: true,
     capiEventName: "QualifiedLead",
-    description: "Direct Status: Site Visit Pending in ERP",
+    description: "Direct Status: Site Visit Pending — Meta Qualify only (not Project Qualify)",
+  },
+  {
+    erpStatus: "Site Visit Cancel",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "QUALIFIED",
+    metaQualify: true,
+    projectQualify: false,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Site Visit Cancel — Meta Qualify only (not Project Qualify)",
+  },
+  {
+    erpStatus: "Not Interested",
+    ruleType: "STATUS",
+    checkAnalysisParam: true,
+    crmStage: "DISQUALIFIED",
+    metaQualify: false,
+    projectQualify: false,
+    isJunk: false,
+    sendToCapi: false,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Checks Analysis Parameter; if none of 3 flags set, marks Not Interested",
+  },
+  {
+    erpStatus: "Sent to Inquiry",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "CONVERTED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "Purchase",
+    description: "Direct Status: Sent to Inquiry — Direct CONVERTED (Purchase)",
   },
   {
     erpStatus: "Send to Enquiry",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "CONVERTED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "Purchase",
+    description: "Direct Status: Send to Enquiry — Direct CONVERTED (Purchase)",
+  },
+  {
+    erpStatus: "Site Visit Done",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Customer visited the project site",
+  },
+  {
+    erpStatus: "Qualified",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "QUALIFIED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "QualifiedLead",
+    description: "Direct Status: Explicitly marked Qualified in ERP",
+  },
+  {
+    erpStatus: "Booked",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "CONVERTED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "Purchase",
+    description: "Direct Status: Unit booked / converted in ERP",
+  },
+  {
+    erpStatus: "Converted",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "CONVERTED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "Purchase",
+    description: "Direct Status: Explicitly marked Converted in ERP",
+  },
+  {
+    erpStatus: "Won",
+    ruleType: "STATUS",
+    checkAnalysisParam: false,
+    crmStage: "CONVERTED",
+    metaQualify: false,
+    projectQualify: true,
+    isJunk: false,
+    sendToCapi: true,
+    capiEventName: "Purchase",
+    description: "Direct Status: Deal closed / won in ERP",
+  },
+  {
+    erpStatus: "Follow Up",
+    ruleType: "STATUS",
+    checkAnalysisParam: true,
     crmStage: "RAW",
+    metaQualify: false,
+    projectQualify: false,
+    isJunk: false,
     sendToCapi: false,
     capiEventName: "QualifiedLead",
-    description: "Direct Status: Send to Enquiry — pending qualification review",
+    description: "Direct Status: Checks Analysis Parameter — ongoing follow-up",
   },
 ];
 
 export async function ensureDefaultErpStatusRules() {
-  const existing = await prisma.erpStatusRule.findMany({
-    select: { erpStatus: true },
-  });
-  const existingLower = new Set(existing.map((r) => r.erpStatus.trim().toLowerCase()));
+  await ensureErpStatusRuleColumns();
+  const existing = await prisma.$queryRaw<Array<{ erpStatus: string; ruleType: string }>>`
+    SELECT "erpStatus", "ruleType" FROM "erp_status_rules"
+  `;
+  const existingKeys = new Set(
+    existing.map((r) => `${r.ruleType}::${r.erpStatus.trim().toLowerCase()}`)
+  );
+
   const missing = DEFAULT_ERP_STATUS_RULES.filter(
-    (r) => !existingLower.has(r.erpStatus.trim().toLowerCase())
-  ).map((r) => ({
-    ...r,
-    ...defaultFlagsForRule(r.erpStatus, r.crmStage, r.sendToCapi),
-  }));
+    (r) => !existingKeys.has(`${r.ruleType}::${r.erpStatus.trim().toLowerCase()}`)
+  ).map((r) => {
+    const defaults = defaultFlagsForRule(r.erpStatus, r.crmStage, r.sendToCapi);
+    return {
+      erpStatus: r.erpStatus,
+      ruleType: r.ruleType,
+      checkAnalysisParam: Boolean(r.checkAnalysisParam),
+      crmStage: r.crmStage,
+      metaQualify: r.metaQualify ?? defaults.metaQualify,
+      projectQualify: r.projectQualify ?? defaults.projectQualify,
+      isJunk: r.isJunk ?? defaults.isJunk,
+      sendToCapi: r.sendToCapi,
+      capiEventName: r.capiEventName,
+      description: r.description,
+    };
+  });
+
   if (missing.length === 0) return;
 
-  try {
-    await prisma.erpStatusRule.createMany({
-      data: missing,
-      skipDuplicates: true,
-    });
-  } catch {
-    // Fallback when long-lived dev server has pre-migration PrismaClient cached in globalThis
-    await prisma.erpStatusRule.createMany({
-      data: missing.map(({ metaQualify: _m, projectQualify: _p, isJunk: _j, ...rest }) => rest),
-      skipDuplicates: true,
-    });
+  for (const item of missing) {
+    const newId = `c${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    await prisma.$executeRaw`
+      INSERT INTO "erp_status_rules" (
+        "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+        "metaQualify", "projectQualify", "isJunk", "sendToCapi",
+        "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+      )
+      VALUES (
+        ${newId}, ${item.erpStatus}, ${item.ruleType}, ${item.checkAnalysisParam},
+        ${item.crmStage}::"LeadStatus", ${item.metaQualify}, ${item.projectQualify},
+        ${item.isJunk}, ${item.sendToCapi}, ${item.capiEventName}, ${item.description},
+        true, NOW(), NOW()
+      )
+      ON CONFLICT ("erpStatus", "ruleType") DO NOTHING
+    `;
   }
 }
 
 export type ErpStatusRuleWithFlags = {
   id: string;
   erpStatus: string;
+  ruleType: ErpRuleType;
+  checkAnalysisParam: boolean;
   crmStage: LeadStatus;
   metaQualify: boolean;
   projectQualify: boolean;
@@ -433,44 +1050,36 @@ export type ErpStatusRuleWithFlags = {
 };
 
 /**
- * Loads ERP status rules including the boolean flags even if a dev server's
- * globalThis PrismaClient was cached before the 3 new columns were generated.
+ * Loads all ERP rules with separated ruleType ("STATUS" | "ANALYSIS_PARAMETER")
+ * and checkAnalysisParam flag directly via SQL so cached dev PrismaClients always stay synced.
  */
 export async function listErpStatusRulesWithFlags(): Promise<ErpStatusRuleWithFlags[]> {
-  const rules = await prisma.erpStatusRule.findMany({
-    orderBy: [{ sendToCapi: "desc" }, { erpStatus: "asc" }],
-  });
-
-  const needsRawFlags = rules.some(
-    (r) => typeof (r as unknown as Record<string, unknown>).metaQualify !== "boolean"
-  );
-  if (!needsRawFlags) {
-    return rules as unknown as ErpStatusRuleWithFlags[];
-  }
-
-  const rawRows = await prisma.$queryRaw<
-    Array<{ id: string; metaQualify: boolean; projectQualify: boolean; isJunk: boolean }>
-  >`SELECT "id", "metaQualify", "projectQualify", "isJunk" FROM "erp_status_rules"`;
-
-  const flagMap = new Map(rawRows.map((row) => [row.id, row]));
-  return rules.map((r) => {
-    const flags = flagMap.get(r.id);
-    return {
-      ...(r as unknown as ErpStatusRuleWithFlags),
-      metaQualify: Boolean(flags?.metaQualify),
-      projectQualify: Boolean(flags?.projectQualify),
-      isJunk: Boolean(flags?.isJunk),
-    };
-  });
+  await ensureErpStatusRuleColumns();
+  const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
+    SELECT "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+           "metaQualify", "projectQualify", "isJunk", "sendToCapi",
+           "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+    FROM "erp_status_rules"
+    ORDER BY "ruleType" DESC, "sendToCapi" DESC, "erpStatus" ASC
+  `;
+  return rows.map((r) => ({
+    ...r,
+    ruleType: r.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
+    checkAnalysisParam: Boolean(r.checkAnalysisParam),
+    metaQualify: Boolean(r.metaQualify),
+    projectQualify: Boolean(r.projectQualify),
+    isJunk: Boolean(r.isJunk),
+  }));
 }
 
 /**
- * Persists an ERP status rule via Prisma and falls back to parameterized SQL
- * when dev HMR holds a stale PrismaClient schema in memory.
+ * Persists an ERP status or analysis parameter rule safely across HMR restarts.
  */
 export async function saveErpStatusRuleSafe(input: {
   id?: string;
   erpStatus: string;
+  ruleType?: ErpRuleType;
+  checkAnalysisParam?: boolean;
   crmStage: LeadStatus;
   metaQualify: boolean;
   projectQualify: boolean;
@@ -480,92 +1089,94 @@ export async function saveErpStatusRuleSafe(input: {
   description: string | null;
   isActive: boolean;
 }): Promise<ErpStatusRuleWithFlags> {
-  const payload = {
-    erpStatus: input.erpStatus,
-    crmStage: input.crmStage,
-    metaQualify: input.metaQualify,
-    projectQualify: input.projectQualify,
-    isJunk: input.isJunk,
-    sendToCapi: input.sendToCapi,
-    capiEventName: input.capiEventName,
-    description: input.description,
-    isActive: input.isActive,
-  };
+  await ensureErpStatusRuleColumns();
+  const ruleType: ErpRuleType = input.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER";
+  const checkAnalysisParam = ruleType === "STATUS" ? Boolean(input.checkAnalysisParam) : false;
+  const isJunk = checkAnalysisParam ? false : Boolean(input.isJunk);
+  const projectQualify = checkAnalysisParam || isJunk ? false : Boolean(input.projectQualify);
+  // Single-checkbox UX: Project Qualify leaves Meta Qualify empty on dashboard while still pushing to CAPI automatically
+  const metaQualify =
+    checkAnalysisParam || isJunk || projectQualify ? false : Boolean(input.metaQualify);
+  const sendToCapi = !checkAnalysisParam && !isJunk && (metaQualify || projectQualify);
+  const crmStage: LeadStatus = checkAnalysisParam
+    ? input.erpStatus.trim().toLowerCase() === "not interested"
+      ? "DISQUALIFIED"
+      : "RAW"
+    : isJunk
+      ? "DISQUALIFIED"
+      : metaQualify || projectQualify
+        ? input.crmStage === "CONVERTED"
+          ? "CONVERTED"
+          : "QUALIFIED"
+        : "RAW";
 
-  try {
-    const saved = input.id
-      ? await prisma.erpStatusRule.update({
-          where: { id: input.id },
-          data: payload,
-        })
-      : await prisma.erpStatusRule.upsert({
-          where: { erpStatus: input.erpStatus },
-          update: payload,
-          create: payload,
-        });
-    return {
-      ...(saved as unknown as ErpStatusRuleWithFlags),
-      metaQualify: Boolean((saved as unknown as Record<string, unknown>).metaQualify ?? input.metaQualify),
-      projectQualify: Boolean((saved as unknown as Record<string, unknown>).projectQualify ?? input.projectQualify),
-      isJunk: Boolean((saved as unknown as Record<string, unknown>).isJunk ?? input.isJunk),
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const isStaleDmmf =
-      msg.includes("metaQualify") ||
-      msg.includes("projectQualify") ||
-      msg.includes("isJunk") ||
-      msg.includes("Unknown argument");
-    if (!isStaleDmmf) throw err;
-
-    if (input.id) {
-      const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
-        UPDATE "erp_status_rules"
-        SET
-          "erpStatus" = ${input.erpStatus},
-          "crmStage" = ${input.crmStage}::"LeadStatus",
-          "metaQualify" = ${input.metaQualify},
-          "projectQualify" = ${input.projectQualify},
-          "isJunk" = ${input.isJunk},
-          "sendToCapi" = ${input.sendToCapi},
-          "capiEventName" = ${input.capiEventName},
-          "description" = ${input.description},
-          "isActive" = ${input.isActive},
-          "updatedAt" = NOW()
-        WHERE "id" = ${input.id}
-        RETURNING "id", "erpStatus", "crmStage", "metaQualify", "projectQualify", "isJunk", "sendToCapi", "capiEventName", "description", "isActive", "createdAt", "updatedAt"
-      `;
-      if (rows[0]) return rows[0];
-      throw new Error(`Rule id ${input.id} not found`);
-    }
-
-    const newId = `c${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+  if (input.id) {
     const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
-      INSERT INTO "erp_status_rules" (
-        "id", "erpStatus", "crmStage", "metaQualify", "projectQualify", "isJunk",
-        "sendToCapi", "capiEventName", "description", "isActive", "createdAt", "updatedAt"
-      )
-      VALUES (
-        ${newId}, ${input.erpStatus}, ${input.crmStage}::"LeadStatus",
-        ${input.metaQualify}, ${input.projectQualify}, ${input.isJunk},
-        ${input.sendToCapi}, ${input.capiEventName}, ${input.description}, ${input.isActive},
-        NOW(), NOW()
-      )
-      ON CONFLICT ("erpStatus") DO UPDATE SET
-        "crmStage" = EXCLUDED."crmStage",
-        "metaQualify" = EXCLUDED."metaQualify",
-        "projectQualify" = EXCLUDED."projectQualify",
-        "isJunk" = EXCLUDED."isJunk",
-        "sendToCapi" = EXCLUDED."sendToCapi",
-        "capiEventName" = EXCLUDED."capiEventName",
-        "description" = EXCLUDED."description",
-        "isActive" = EXCLUDED."isActive",
+      UPDATE "erp_status_rules"
+      SET
+        "erpStatus" = ${input.erpStatus},
+        "ruleType" = ${ruleType},
+        "checkAnalysisParam" = ${checkAnalysisParam},
+        "crmStage" = ${crmStage}::"LeadStatus",
+        "metaQualify" = ${metaQualify},
+        "projectQualify" = ${projectQualify},
+        "isJunk" = ${isJunk},
+        "sendToCapi" = ${sendToCapi},
+        "capiEventName" = ${input.capiEventName},
+        "description" = ${input.description},
+        "isActive" = ${input.isActive},
         "updatedAt" = NOW()
-      RETURNING "id", "erpStatus", "crmStage", "metaQualify", "projectQualify", "isJunk", "sendToCapi", "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+      WHERE "id" = ${input.id}
+      RETURNING "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+                "metaQualify", "projectQualify", "isJunk", "sendToCapi",
+                "capiEventName", "description", "isActive", "createdAt", "updatedAt"
     `;
-    if (rows[0]) return rows[0];
-    throw new Error(`Failed to upsert ERP status rule "${input.erpStatus}"`);
+    if (rows[0]) {
+      return {
+        ...rows[0],
+        ruleType: rows[0].ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
+        checkAnalysisParam: Boolean(rows[0].checkAnalysisParam),
+      };
+    }
+    throw new Error(`Rule id ${input.id} not found`);
   }
+
+  const newId = `c${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+  const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
+    INSERT INTO "erp_status_rules" (
+      "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+      "metaQualify", "projectQualify", "isJunk", "sendToCapi",
+      "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+    )
+    VALUES (
+      ${newId}, ${input.erpStatus}, ${ruleType}, ${checkAnalysisParam},
+      ${crmStage}::"LeadStatus", ${metaQualify}, ${projectQualify},
+      ${isJunk}, ${sendToCapi}, ${input.capiEventName}, ${input.description},
+      ${input.isActive}, NOW(), NOW()
+    )
+    ON CONFLICT ("erpStatus", "ruleType") DO UPDATE SET
+      "checkAnalysisParam" = EXCLUDED."checkAnalysisParam",
+      "crmStage" = EXCLUDED."crmStage",
+      "metaQualify" = EXCLUDED."metaQualify",
+      "projectQualify" = EXCLUDED."projectQualify",
+      "isJunk" = EXCLUDED."isJunk",
+      "sendToCapi" = EXCLUDED."sendToCapi",
+      "capiEventName" = EXCLUDED."capiEventName",
+      "description" = EXCLUDED."description",
+      "isActive" = EXCLUDED."isActive",
+      "updatedAt" = NOW()
+    RETURNING "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+              "metaQualify", "projectQualify", "isJunk", "sendToCapi",
+              "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+  `;
+  if (rows[0]) {
+    return {
+      ...rows[0],
+      ruleType: rows[0].ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
+      checkAnalysisParam: Boolean(rows[0].checkAnalysisParam),
+    };
+  }
+  throw new Error(`Failed to upsert ERP status rule "${input.erpStatus}"`);
 }
 
 function normalizeProjectToken(input?: string | null): string {
@@ -741,77 +1352,66 @@ export async function matchLeadForErpReturn(input: IncomingErpReturnPayload): Pr
 }
 
 /**
- * Direct ERP `status` values allowed to qualify/convert a lead without needing
- * a qualifying `analysis_parameter` (sales reps put RNR leads in "Interested").
- */
-const DIRECT_MILESTONE_STATUSES = new Set([
-  "send to enquiry",
-  "send to inquiry",
-  "send to inquriy",
-  "booked",
-  "converted",
-  "won",
-  "site visit scheduled",
-  "site schedule visit",
-  "site visit pending",
-  "site visit done",
-  "site visited",
-]);
-
-const HARD_BOOKING_STATUSES = new Set(["booked", "converted", "won"]);
-
-function isDirectMilestoneStatus(erpStatus?: string | null): boolean {
-  const key = (erpStatus ?? "").trim().toLowerCase();
-  return DIRECT_MILESTONE_STATUSES.has(key);
-}
-
-function isHardBookingStatus(erpStatus?: string | null): boolean {
-  const key = (erpStatus ?? "").trim().toLowerCase();
-  return HARD_BOOKING_STATUSES.has(key);
-}
-
-/**
- * Resolves the winning ERP rule with Analysis Parameter priority:
- * 1. Explicit Booked / Converted / Won conversion wins
- * 2. Active Analysis Parameter (Disqualified/RNR/Junk or Meta/Project Qualified) decides
- * 3. Direct Status only qualifies for concrete milestones (Send to Enquiry, Booked, Site Visit Scheduled/Done/Visited)
- * 4. Open statuses like "Interested" stay IN PROCESS (RAW) with CAPI OFF
+ * Resolves the winning ERP rule with separated STATUS vs ANALYSIS_PARAMETER logic:
+ * 1. Direct ERP Status with `checkAnalysisParam = false` & active decides immediately
+ *    (Draft, Sent to Inquiry, Site Visit Schedule, Site Visit Pending, Site Visit Cancel, Booked).
+ * 2. Direct ERP Status with `checkAnalysisParam = true` (e.g. "Interested", "Not Interested")
+ *    looks up the Analysis Parameter table:
+ *    - If parameter has Meta Qualify / Project Qualify / Junk -> Analysis Parameter decides.
+ *    - If parameter has NONE of the 3 flags checked (or no parameter sent):
+ *      • Direct Status "Not Interested" -> DISQUALIFIED (Not Interested, CAPI OFF)
+ *      • Direct Status "Interested" / "Follow Up" -> RAW (IN PROCESS, CAPI OFF)
  */
 export function resolveWinningErpRule(
   statusRule: ErpStatusRuleWithFlags | null,
   paramRule: ErpStatusRuleWithFlags | null
 ): ErpStatusRuleWithFlags | null {
-  if (statusRule?.isActive && isHardBookingStatus(statusRule.erpStatus)) {
+  if (statusRule?.isActive && !statusRule.checkAnalysisParam) {
     return statusRule;
   }
-  if (paramRule?.isActive && paramRule.crmStage === "CONVERTED") {
-    return paramRule;
-  }
-  if (
-    paramRule?.isActive &&
-    (paramRule.isJunk ||
+
+  if (paramRule?.isActive) {
+    if (
+      paramRule.isJunk ||
       paramRule.crmStage === "DISQUALIFIED" ||
       paramRule.metaQualify ||
       paramRule.projectQualify ||
-      paramRule.crmStage === "QUALIFIED")
-  ) {
-    return paramRule;
+      paramRule.crmStage === "QUALIFIED" ||
+      paramRule.crmStage === "CONVERTED"
+    ) {
+      return paramRule;
+    }
+
+    // Parameter has none of the 3 checkboxes set (e.g. RNR1/2/3 or blank)
+    if (
+      statusRule?.isActive &&
+      statusRule.checkAnalysisParam &&
+      (statusRule.crmStage === "DISQUALIFIED" ||
+        statusRule.erpStatus.trim().toLowerCase() === "not interested")
+    ) {
+      return {
+        ...statusRule,
+        crmStage: "DISQUALIFIED",
+        sendToCapi: false,
+      };
+    }
+
+    return {
+      ...paramRule,
+      crmStage: "RAW",
+      sendToCapi: false,
+    };
   }
-  if (
-    statusRule?.isActive &&
-    isDirectMilestoneStatus(statusRule.erpStatus) &&
-    (statusRule.metaQualify ||
-      statusRule.projectQualify ||
-      statusRule.crmStage === "QUALIFIED" ||
-      statusRule.crmStage === "CONVERTED")
-  ) {
-    return statusRule;
-  }
-  if (
-    statusRule?.isActive &&
-    (statusRule.isJunk || statusRule.crmStage === "DISQUALIFIED")
-  ) {
-    return statusRule;
+
+  if (statusRule?.isActive && statusRule.checkAnalysisParam) {
+    const isNotInt =
+      statusRule.crmStage === "DISQUALIFIED" ||
+      statusRule.erpStatus.trim().toLowerCase() === "not interested";
+    return {
+      ...statusRule,
+      crmStage: isNotInt ? "DISQUALIFIED" : "RAW",
+      sendToCapi: false,
+    };
   }
 
   const fallback = paramRule ?? statusRule;
@@ -830,34 +1430,37 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
   const cleanedParam = input.analysisParameter?.trim() || null;
   const match = await matchLeadForErpReturn(input);
 
-  // Lookup or auto-discover rules for both incoming status and analysis_parameter (CAPI OFF by default)
+  // Lookup or auto-discover rules separately for STATUS vs ANALYSIS_PARAMETER
   const existingRules = await listErpStatusRulesWithFlags();
   const findOrCreateRule = async (
     label: string | null,
-    kind: "Status" | "Analysis Parameter"
+    ruleType: ErpRuleType
   ): Promise<ErpStatusRuleWithFlags | null> => {
     if (!label) return null;
-    const found = existingRules.find(
-      (r) => r.erpStatus.trim().toLowerCase() === label.toLowerCase()
-    );
+    const found = findErpRuleInList(existingRules, label, ruleType);
     if (found) return found;
+    const isStatus = ruleType === "STATUS";
     const created = await saveErpStatusRuleSafe({
       erpStatus: label,
+      ruleType,
+      checkAnalysisParam: isStatus,
       crmStage: "RAW",
       metaQualify: false,
       projectQualify: false,
       isJunk: false,
       sendToCapi: false,
       capiEventName: "QualifiedLead",
-      description: `Auto-discovered ${kind} from ERP webhook (configure stage & CAPI rule)`,
+      description: isStatus
+        ? "Auto-discovered ERP Status (Checks Analysis Parameter by default)"
+        : "Auto-discovered Analysis Parameter (configure Meta/Project Qualify & CAPI rule)",
       isActive: true,
     });
     existingRules.push(created);
     return created;
   };
 
-  const statusRule = await findOrCreateRule(cleanedStatus, "Status");
-  const paramRule = await findOrCreateRule(cleanedParam, "Analysis Parameter");
+  const statusRule = await findOrCreateRule(cleanedStatus, "STATUS");
+  const paramRule = await findOrCreateRule(cleanedParam, "ANALYSIS_PARAMETER");
   const winningRule = resolveWinningErpRule(statusRule, paramRule);
 
   const capiAutoPaused = await isCapiAutoPushPaused();

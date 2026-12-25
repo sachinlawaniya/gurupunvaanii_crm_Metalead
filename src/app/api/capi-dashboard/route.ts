@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
   ensureDefaultErpStatusRules,
+  findErpRuleInList,
   isCapiAutoPushPaused,
   isErpWebhookKeyRequired,
   listErpStatusRulesWithFlags,
+  resolveWinningErpRule,
   setCapiAutoPushPaused,
   setErpWebhookKeyRequired,
 } from "@/lib/erp-return";
@@ -124,12 +126,20 @@ export async function GET(request: NextRequest) {
   const formProjectMap = new Map(
     formMappings.map((m) => [m.formId, { projectName: m.projectName, formName: m.formName }])
   );
-  const ruleByStatus = new Map(rules.map((r) => [r.erpStatus.toLowerCase(), r]));
-
   const enrichedLeads = leads.map((l) => {
     const mappedForm = l.formId ? formProjectMap.get(l.formId) : null;
-    const ruleKey = l.erpAnalysisParam ?? l.erpLeadStage ?? l.erpStatus;
-    const rule = ruleKey ? ruleByStatus.get(ruleKey.toLowerCase()) ?? null : null;
+    const sRule = l.erpLeadStage
+      ? findErpRuleInList(rules, l.erpLeadStage, "STATUS")
+      : null;
+    const pRule = l.erpAnalysisParam
+      ? findErpRuleInList(rules, l.erpAnalysisParam, "ANALYSIS_PARAMETER")
+      : null;
+    const fallbackRule =
+      !sRule && !pRule && l.erpStatus
+        ? findErpRuleInList(rules, l.erpStatus, "ANALYSIS_PARAMETER") ??
+          findErpRuleInList(rules, l.erpStatus, "STATUS")
+        : null;
+    const rule = resolveWinningErpRule(sRule, pRule) ?? fallbackRule;
     return {
       ...l,
       mappedProjectName: mappedForm?.projectName ?? l.erpProjectName ?? null,
@@ -137,6 +147,7 @@ export async function GET(request: NextRequest) {
       ruleMatched: rule
         ? {
             erpStatus: rule.erpStatus,
+            ruleType: rule.ruleType,
             crmStage: rule.crmStage,
             sendToCapi: rule.sendToCapi,
             capiEventName: rule.capiEventName,

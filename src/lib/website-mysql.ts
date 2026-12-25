@@ -2,6 +2,7 @@ import mysql from "mysql2/promise";
 import { getOrSetCache } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import {
+  findErpRuleInList,
   listErpStatusRulesWithFlags,
   resolveWinningErpRule,
 } from "@/lib/erp-return";
@@ -417,10 +418,6 @@ export async function overlayErpStatusOnWebsiteLeads(
 
     if (erpLogs.length === 0) return leads;
 
-    const ruleByStatus = new Map(
-      rules.map((r) => [r.erpStatus.trim().toLowerCase(), r])
-    );
-
     type ParsedErpEntry = {
       mobile10: string;
       projectName: string | null;
@@ -450,10 +447,10 @@ export async function overlayErpStatusOnWebsiteLeads(
       if (!erpStatusStr && !paramStr) continue;
 
       const statusRule = erpStatusStr
-        ? ruleByStatus.get(erpStatusStr.toLowerCase()) ?? null
+        ? findErpRuleInList(rules, erpStatusStr, "STATUS")
         : null;
       const paramRule = paramStr
-        ? ruleByStatus.get(paramStr.toLowerCase()) ?? null
+        ? findErpRuleInList(rules, paramStr, "ANALYSIS_PARAMETER")
         : null;
       const winning = resolveWinningErpRule(statusRule, paramRule);
       const stage = (winning?.isActive ? winning.crmStage : "RAW") as NormalizedWebsiteLead["status"];

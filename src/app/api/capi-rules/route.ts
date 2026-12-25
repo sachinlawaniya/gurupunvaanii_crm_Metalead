@@ -12,6 +12,8 @@ import {
 const ruleSchema = z.object({
   id: z.string().optional(),
   erpStatus: z.string().min(1).max(120),
+  ruleType: z.enum(["STATUS", "ANALYSIS_PARAMETER"]).default("ANALYSIS_PARAMETER"),
+  checkAnalysisParam: z.boolean().default(false),
   crmStage: z.enum(["RAW", "QUALIFIED", "CONVERTED", "DISQUALIFIED"]),
   metaQualify: z.boolean().default(false),
   projectQualify: z.boolean().default(false),
@@ -37,25 +39,37 @@ export async function POST(request: NextRequest) {
 
   const data = parsed.data;
   const cleanedStatus = data.erpStatus.trim();
-  const resolvedStage = deriveCrmStageFromFlags({
-    metaQualify: data.metaQualify,
-    projectQualify: data.projectQualify,
-    isJunk: data.isJunk,
-    currentStage: data.crmStage,
-  });
+  const isCheckParamMode = data.ruleType === "STATUS" && data.checkAnalysisParam;
+  const isNotInterestedCheck =
+    isCheckParamMode && cleanedStatus.toLowerCase() === "not interested";
+  const effectiveJunk = !isCheckParamMode && data.isJunk;
+  const effectiveProjectQualify = !isCheckParamMode && !effectiveJunk && data.projectQualify;
+  // Single-checkbox rule: Project Qualify leaves Meta Qualify empty on dashboard while still auto-pushing to Meta CAPI
+  const effectiveMetaQualify =
+    !isCheckParamMode && !effectiveJunk && !effectiveProjectQualify && data.metaQualify;
+  const resolvedStage = isCheckParamMode
+    ? isNotInterestedCheck
+      ? "DISQUALIFIED"
+      : "RAW"
+    : deriveCrmStageFromFlags({
+        metaQualify: effectiveMetaQualify,
+        projectQualify: effectiveProjectQualify,
+        isJunk: effectiveJunk,
+        currentStage: data.crmStage,
+      });
   const resolvedSendToCapi =
-    data.isJunk
-      ? false
-      : data.sendToCapi || data.metaQualify || data.projectQualify;
+    !isCheckParamMode && !effectiveJunk && (effectiveMetaQualify || effectiveProjectQualify);
 
   try {
     const rule = await saveErpStatusRuleSafe({
       id: data.id,
       erpStatus: cleanedStatus,
+      ruleType: data.ruleType,
+      checkAnalysisParam: isCheckParamMode,
       crmStage: resolvedStage,
-      metaQualify: data.isJunk ? false : data.metaQualify,
-      projectQualify: data.isJunk ? false : data.projectQualify,
-      isJunk: data.isJunk,
+      metaQualify: effectiveMetaQualify,
+      projectQualify: effectiveProjectQualify,
+      isJunk: effectiveJunk,
       sendToCapi: resolvedSendToCapi,
       capiEventName: data.capiEventName.trim(),
       description: data.description?.trim() ?? null,

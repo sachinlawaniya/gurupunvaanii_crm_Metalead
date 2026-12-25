@@ -67,9 +67,13 @@ function extractErpLogFields(rawPayload: unknown) {
   };
 }
 
+type ErpRuleType = "STATUS" | "ANALYSIS_PARAMETER";
+
 interface ErpStatusRule {
   id: string;
   erpStatus: string;
+  ruleType: ErpRuleType;
+  checkAnalysisParam: boolean;
   crmStage: LeadStatusValue;
   metaQualify: boolean;
   projectQualify: boolean;
@@ -158,8 +162,9 @@ export default function CapiFeedbackDashboardPage() {
   const [busyLeadId, setBusyLeadId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [ruleSection, setRuleSection] = useState<ErpRuleType>("STATUS");
   const [ruleFilter, setRuleFilter] = useState<
-    "ALL" | "META_QUALIFY" | "PROJECT_QUALIFY" | "JUNK" | "PARAMETER" | "STATUS" | "CAPI_ON" | "CAPI_OFF"
+    "ALL" | "META_QUALIFY" | "PROJECT_QUALIFY" | "JUNK" | "CAPI_ON" | "CAPI_OFF"
   >("ALL");
   const [incomingFilter, setIncomingFilter] = useState<"ALL" | "PROCESSED" | "FAILED" | "REJECTED">("ALL");
   const [incomingSearch, setIncomingSearch] = useState("");
@@ -172,8 +177,10 @@ export default function CapiFeedbackDashboardPage() {
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<ErpStatusRule | null>(null);
   const [deletingRule, setDeletingRule] = useState(false);
   const [newRuleStatus, setNewRuleStatus] = useState("");
+  const [newRuleType, setNewRuleType] = useState<ErpRuleType>("ANALYSIS_PARAMETER");
+  const [newRuleCheckParam, setNewRuleCheckParam] = useState(false);
   const [newRuleStage, setNewRuleStage] = useState<LeadStatusValue>("QUALIFIED");
-  const [newRuleMetaQualify, setNewRuleMetaQualify] = useState(true);
+  const [newRuleMetaQualify, setNewRuleMetaQualify] = useState(false);
   const [newRuleProjectQualify, setNewRuleProjectQualify] = useState(true);
   const [newRuleIsJunk, setNewRuleIsJunk] = useState(false);
   const [newRuleCapi, setNewRuleCapi] = useState(true);
@@ -214,6 +221,8 @@ export default function CapiFeedbackDashboardPage() {
       const json = (await res.json()) as DashboardResponse;
       const normalizedRules = json.rules.map((r) => ({
         ...r,
+        ruleType: (r.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER") as ErpRuleType,
+        checkAnalysisParam: Boolean(r.checkAnalysisParam),
         metaQualify: Boolean(r.metaQualify),
         projectQualify: Boolean(r.projectQualify),
         isJunk: Boolean(r.isJunk),
@@ -342,6 +351,8 @@ export default function CapiFeedbackDashboardPage() {
 
   const normalizeRule = (r: ErpStatusRule): ErpStatusRule => ({
     ...r,
+    ruleType: r.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
+    checkAnalysisParam: Boolean(r.checkAnalysisParam),
     metaQualify: Boolean(r.metaQualify),
     projectQualify: Boolean(r.projectQualify),
     isJunk: Boolean(r.isJunk),
@@ -374,6 +385,8 @@ export default function CapiFeedbackDashboardPage() {
       const d = ruleDrafts[saved.id];
       if (!d) return false;
       return (
+        d.ruleType !== saved.ruleType ||
+        Boolean(d.checkAnalysisParam) !== Boolean(saved.checkAnalysisParam) ||
         Boolean(d.metaQualify) !== Boolean(saved.metaQualify) ||
         Boolean(d.projectQualify) !== Boolean(saved.projectQualify) ||
         Boolean(d.isJunk) !== Boolean(saved.isJunk) ||
@@ -460,6 +473,60 @@ export default function CapiFeedbackDashboardPage() {
     }
   };
 
+  const handleToggleCheckParam = async (ruleId: string, nextCheckParam: boolean) => {
+    const savedBase = data?.rules.find((r) => r.id === ruleId);
+    const base = ruleDrafts[ruleId] ?? savedBase;
+    if (!base) return;
+    const previousDraft = { ...base };
+    const isNotInt = base.erpStatus.trim().toLowerCase() === "not interested";
+    const updatedDraft: ErpStatusRule = {
+      ...base,
+      checkAnalysisParam: nextCheckParam,
+      ...(nextCheckParam
+        ? {
+            crmStage: isNotInt ? "DISQUALIFIED" : "RAW",
+            metaQualify: false,
+            projectQualify: false,
+            isJunk: false,
+            sendToCapi: false,
+          }
+        : {}),
+    };
+    setRuleDrafts((prev) => ({ ...prev, [ruleId]: updatedDraft }));
+    setSavingRuleId(ruleId);
+    try {
+      const res = await fetch("/api/capi-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updatedDraft),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        rule?: ErpStatusRule;
+        error?: unknown;
+      };
+      if (!res.ok || !json.rule) {
+        const msg =
+          typeof json.error === "string" ? json.error : `Failed to update mode (${res.status})`;
+        throw new Error(msg);
+      }
+      applySavedRule(json.rule);
+      showToast(
+        nextCheckParam
+          ? `"${json.rule.erpStatus}" ab Analysis Parameter check karega.`
+          : `"${json.rule.erpStatus}" ab Direct Rule hai (Analysis Parameter pe depend nahi karega).`
+      );
+    } catch (err) {
+      setRuleDrafts((prev) => ({
+        ...prev,
+        [ruleId]: normalizeRule(savedBase ?? previousDraft),
+      }));
+      showToast(err instanceof Error ? err.message : "Failed to toggle mode", "err");
+    } finally {
+      setSavingRuleId(null);
+    }
+  };
+
   const handleToggleRuleFlag = async (
     ruleId: string,
     flag: "metaQualify" | "projectQualify" | "isJunk",
@@ -477,7 +544,12 @@ export default function CapiFeedbackDashboardPage() {
     if (flag === "isJunk" && checked) {
       metaQualify = false;
       projectQualify = false;
-    } else if ((flag === "metaQualify" || flag === "projectQualify") && checked) {
+    } else if (flag === "projectQualify" && checked) {
+      // Single-checkbox rule: Project Qualify keeps Meta Qualify empty on dashboard & pushes CAPI automatically
+      metaQualify = false;
+      isJunk = false;
+    } else if (flag === "metaQualify" && checked) {
+      projectQualify = false;
       isJunk = false;
     }
 
@@ -539,26 +611,33 @@ export default function CapiFeedbackDashboardPage() {
     e.preventDefault();
     if (!newRuleStatus.trim() || creatingRule) return;
     setCreatingRule(true);
+    const isCheckParam = newRuleType === "STATUS" && newRuleCheckParam;
+    const isNotInt =
+      isCheckParam && newRuleStatus.trim().toLowerCase() === "not interested";
     try {
       const res = await fetch("/api/capi-rules", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           erpStatus: newRuleStatus.trim(),
-          crmStage: newRuleStage,
-          metaQualify: newRuleMetaQualify,
-          projectQualify: newRuleProjectQualify,
-          isJunk: newRuleIsJunk,
-          sendToCapi: newRuleCapi,
+          ruleType: newRuleType,
+          checkAnalysisParam: isCheckParam,
+          crmStage: isCheckParam ? (isNotInt ? "DISQUALIFIED" : "RAW") : newRuleStage,
+          metaQualify: isCheckParam ? false : newRuleMetaQualify,
+          projectQualify: isCheckParam ? false : newRuleProjectQualify,
+          isJunk: isCheckParam ? false : newRuleIsJunk,
+          sendToCapi: isCheckParam ? false : newRuleCapi,
           capiEventName: newRuleEvent.trim() || "QualifiedLead",
           description: newRuleDesc.trim() || null,
           isActive: true,
         }),
       });
-      if (!res.ok) throw new Error("Failed to add ERP status rule");
+      if (!res.ok) throw new Error("Failed to add ERP rule");
       setNewRuleStatus("");
       setNewRuleDesc("");
-      showToast("ERP status rule added.");
+      setNewRuleCheckParam(false);
+      setRuleSection(newRuleType);
+      showToast("ERP rule added.");
       await loadDashboard();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to add rule", "err");
@@ -1106,23 +1185,41 @@ export default function CapiFeedbackDashboardPage() {
           {activeTab === "rules" && (
             <div className="space-y-6">
               <SectionCard
-                title="Add New ERP Status Rule"
-                subtitle="Configure which ERP status maps to Qualified / Converted and whether it should trigger Meta CAPI."
+                title="Add New ERP Status / Analysis Parameter Rule"
+                subtitle="Choose Direct ERP Status or Analysis Parameter so same-named entries stay completely separate."
               >
                 <form
                   onSubmit={(e) => void handleCreateRule(e)}
                   className="grid gap-3 md:grid-cols-6"
                 >
+                  <select
+                    aria-label="Rule type"
+                    value={newRuleType}
+                    onChange={(e) => {
+                      const rt = e.target.value as ErpRuleType;
+                      setNewRuleType(rt);
+                      if (rt === "ANALYSIS_PARAMETER") setNewRuleCheckParam(false);
+                    }}
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+                  >
+                    <option value="STATUS">Direct ERP Status</option>
+                    <option value="ANALYSIS_PARAMETER">Analysis Parameter</option>
+                  </select>
                   <input
                     type="text"
                     required
                     value={newRuleStatus}
                     onChange={(e) => setNewRuleStatus(e.target.value)}
-                    placeholder="ERP Status (e.g. Site Visit Done)"
+                    placeholder={
+                      newRuleType === "STATUS"
+                        ? "ERP Status (e.g. Site Visit Schedule)"
+                        : "Analysis Parameter (e.g. Interested)"
+                    }
                     className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs text-[#2E3133] md:col-span-2"
                   />
                   <select
                     aria-label="New rule CRM stage"
+                    disabled={newRuleType === "STATUS" && newRuleCheckParam}
                     value={newRuleStage}
                     onChange={(e) => {
                       const val = e.target.value as LeadStatusValue;
@@ -1130,7 +1227,7 @@ export default function CapiFeedbackDashboardPage() {
                       if (val === "CONVERTED") setNewRuleEvent("Purchase");
                       else if (val === "QUALIFIED") setNewRuleEvent("QualifiedLead");
                     }}
-                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133]"
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133] disabled:opacity-50"
                   >
                     <option value="RAW">IN PROGRESS</option>
                     <option value="QUALIFIED">QUALIFIED</option>
@@ -1139,20 +1236,12 @@ export default function CapiFeedbackDashboardPage() {
                   </select>
                   <input
                     type="text"
+                    disabled={newRuleType === "STATUS" && newRuleCheckParam}
                     value={newRuleEvent}
                     onChange={(e) => setNewRuleEvent(e.target.value)}
-                    placeholder="Meta Event (QualifiedLead)"
-                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs text-[#2E3133]"
+                    placeholder="Meta Event (QualifiedLead / Purchase)"
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs text-[#2E3133] disabled:opacity-50"
                   />
-                  <label className="flex items-center gap-2 rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#2E3133]">
-                    <input
-                      type="checkbox"
-                      checked={newRuleCapi}
-                      onChange={(e) => setNewRuleCapi(e.target.checked)}
-                      className="accent-[#D97D16]"
-                    />
-                    Send to CAPI
-                  </label>
                   <button
                     type="submit"
                     disabled={creatingRule}
@@ -1162,14 +1251,37 @@ export default function CapiFeedbackDashboardPage() {
                     Add Rule
                   </button>
                   <div className="flex flex-wrap items-center gap-4 rounded-lg border border-[#E5E0D5] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#2E3133] md:col-span-3">
+                    {newRuleType === "STATUS" && (
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[#B8660C]">
+                        <input
+                          type="checkbox"
+                          checked={newRuleCheckParam}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setNewRuleCheckParam(checked);
+                            if (checked) {
+                              setNewRuleMetaQualify(false);
+                              setNewRuleProjectQualify(false);
+                              setNewRuleIsJunk(false);
+                              setNewRuleCapi(false);
+                              setNewRuleStage("RAW");
+                            }
+                          }}
+                          className="accent-[#D97D16]"
+                        />
+                        Check Analysis Parameter
+                      </label>
+                    )}
                     <label className="inline-flex items-center gap-1.5 cursor-pointer">
                       <input
                         type="checkbox"
+                        disabled={newRuleType === "STATUS" && newRuleCheckParam}
                         checked={newRuleMetaQualify}
                         onChange={(e) => {
                           const v = e.target.checked;
                           setNewRuleMetaQualify(v);
                           if (v) {
+                            setNewRuleProjectQualify(false);
                             setNewRuleIsJunk(false);
                             setNewRuleStage("QUALIFIED");
                             setNewRuleCapi(true);
@@ -1185,11 +1297,13 @@ export default function CapiFeedbackDashboardPage() {
                     <label className="inline-flex items-center gap-1.5 cursor-pointer">
                       <input
                         type="checkbox"
+                        disabled={newRuleType === "STATUS" && newRuleCheckParam}
                         checked={newRuleProjectQualify}
                         onChange={(e) => {
                           const v = e.target.checked;
                           setNewRuleProjectQualify(v);
                           if (v) {
+                            setNewRuleMetaQualify(false);
                             setNewRuleIsJunk(false);
                             setNewRuleStage("QUALIFIED");
                             setNewRuleCapi(true);
@@ -1205,6 +1319,7 @@ export default function CapiFeedbackDashboardPage() {
                     <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#E11D48]">
                       <input
                         type="checkbox"
+                        disabled={newRuleType === "STATUS" && newRuleCheckParam}
                         checked={newRuleIsJunk}
                         onChange={(e) => {
                           const v = e.target.checked;
@@ -1234,50 +1349,78 @@ export default function CapiFeedbackDashboardPage() {
               </SectionCard>
 
               <SectionCard
-                title="ERP Status & Analysis Parameter Configuration Table"
-                subtitle="Check Meta Qualify, Project Qualify, or Junk per parameter — LeadFlow Stage updates automatically on toggle."
+                title={
+                  ruleSection === "STATUS"
+                    ? "1. Direct ERP Status Configuration Table"
+                    : "2. Analysis Parameter Configuration Table"
+                }
+                subtitle={
+                  ruleSection === "STATUS"
+                    ? "Direct ERP statuses (Draft, Interested, Site Visit Schedule, Site Visit Pending, Site Visit Cancel, Not Interested, Sent to Inquiry): choose 'Checks Analysis Param' OR 'Direct Rule (No Param)'."
+                    : "All Analysis Parameters (RNR1/2/3, Interested, Site Visit Schedule, Inventory/Location Mismatch, Junk Lead) configured independently."
+                }
               >
+                <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-[#E5E0D5] pb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRuleSection("STATUS");
+                      setRuleFilter("ALL");
+                    }}
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+                      ruleSection === "STATUS"
+                        ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C]"
+                        : "border-[#E5E0D5] bg-white text-[#666A6E] hover:text-[#2E3133]"
+                    }`}
+                  >
+                    1. Direct ERP Statuses (
+                    {(data?.rules ?? []).filter((r) => r.ruleType === "STATUS").length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRuleSection("ANALYSIS_PARAMETER");
+                      setRuleFilter("ALL");
+                    }}
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+                      ruleSection === "ANALYSIS_PARAMETER"
+                        ? "border-[#D97D16] bg-[#FFF5E8] text-[#B8660C]"
+                        : "border-[#E5E0D5] bg-white text-[#666A6E] hover:text-[#2E3133]"
+                    }`}
+                  >
+                    2. Analysis Parameters (
+                    {(data?.rules ?? []).filter((r) => r.ruleType === "ANALYSIS_PARAMETER").length})
+                  </button>
+                </div>
+
                 <div className="mb-4 flex flex-wrap items-center gap-2">
                   {[
-                    { id: "ALL" as const, label: `All (${(data?.rules ?? []).length})` },
+                    {
+                      id: "ALL" as const,
+                      label: `All (${(data?.rules ?? []).filter((r) => r.ruleType === ruleSection).length})`,
+                    },
                     {
                       id: "META_QUALIFY" as const,
-                      label: `Meta Qualify (${(data?.rules ?? []).filter((r) => r.metaQualify).length})`,
+                      label: `Meta Qualify (${(data?.rules ?? []).filter((r) => r.ruleType === ruleSection && r.metaQualify).length})`,
                     },
                     {
                       id: "PROJECT_QUALIFY" as const,
-                      label: `Project Qualify (${(data?.rules ?? []).filter((r) => r.projectQualify).length})`,
+                      label: `Project Qualify (${(data?.rules ?? []).filter((r) => r.ruleType === ruleSection && r.projectQualify).length})`,
                     },
                     {
                       id: "JUNK" as const,
-                      label: `Junk (${(data?.rules ?? []).filter((r) => r.isJunk).length})`,
-                    },
-                    {
-                      id: "PARAMETER" as const,
-                      label: `Analysis Parameters (${
-                        (data?.rules ?? []).filter((r) =>
-                          (r.description ?? "").includes("Analysis Parameter")
-                        ).length
-                      })`,
-                    },
-                    {
-                      id: "STATUS" as const,
-                      label: `Direct Statuses (${
-                        (data?.rules ?? []).filter(
-                          (r) => !(r.description ?? "").includes("Analysis Parameter")
-                        ).length
-                      })`,
+                      label: `Junk (${(data?.rules ?? []).filter((r) => r.ruleType === ruleSection && r.isJunk).length})`,
                     },
                     {
                       id: "CAPI_ON" as const,
                       label: `Push to Meta = TRUE (${
-                        (data?.rules ?? []).filter((r) => r.sendToCapi).length
+                        (data?.rules ?? []).filter((r) => r.ruleType === ruleSection && r.sendToCapi).length
                       })`,
                     },
                     {
                       id: "CAPI_OFF" as const,
                       label: `Excluded = FALSE (${
-                        (data?.rules ?? []).filter((r) => !r.sendToCapi).length
+                        (data?.rules ?? []).filter((r) => r.ruleType === ruleSection && !r.sendToCapi).length
                       })`,
                     },
                   ].map((tab) => (
@@ -1310,11 +1453,16 @@ export default function CapiFeedbackDashboardPage() {
                   )}
                 </div>
 
-                <HorizontalScrollTable watchKey={(data?.rules ?? []).length}>
-                  <table className="w-full min-w-[1180px] text-left text-xs">
+                <HorizontalScrollTable watchKey={`${ruleSection}:${(data?.rules ?? []).length}`}>
+                  <table className="w-full min-w-[1220px] text-left text-xs">
                     <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-[11px] font-semibold uppercase text-[#666A6E]">
                       <tr>
-                        <th className="px-3 py-3">Analysis Parameter / ERP Status</th>
+                        <th className="px-3 py-3">
+                          {ruleSection === "STATUS" ? "Direct ERP Status" : "Analysis Parameter"}
+                        </th>
+                        {ruleSection === "STATUS" && (
+                          <th className="px-3 py-3">Decision Mode</th>
+                        )}
                         <th className="px-3 py-3 text-center">Meta Qualify</th>
                         <th className="px-3 py-3 text-center">Project Qualify</th>
                         <th className="px-3 py-3 text-center">Junk</th>
@@ -1329,12 +1477,10 @@ export default function CapiFeedbackDashboardPage() {
                     <tbody className="divide-y divide-[#E5E0D5]">
                       {(data?.rules ?? [])
                         .filter((rule) => {
-                          const isParam = (rule.description ?? "").includes("Analysis Parameter");
+                          if (rule.ruleType !== ruleSection) return false;
                           if (ruleFilter === "META_QUALIFY") return rule.metaQualify;
                           if (ruleFilter === "PROJECT_QUALIFY") return rule.projectQualify;
                           if (ruleFilter === "JUNK") return rule.isJunk;
-                          if (ruleFilter === "PARAMETER") return isParam;
-                          if (ruleFilter === "STATUS") return !isParam;
                           if (ruleFilter === "CAPI_ON") return rule.sendToCapi;
                           if (ruleFilter === "CAPI_OFF") return !rule.sendToCapi;
                           return true;
@@ -1342,12 +1488,38 @@ export default function CapiFeedbackDashboardPage() {
                         .map((rule) => {
                         const draft = ruleDrafts[rule.id] ?? rule;
                         const isErpInactive = (draft.description ?? "").includes("Inactive in ERP");
+                        const delegatesToParam =
+                          ruleSection === "STATUS" && Boolean(draft.checkAnalysisParam);
+                        const isNotIntFallback =
+                          delegatesToParam &&
+                          draft.erpStatus.trim().toLowerCase() === "not interested";
                         return (
                           <tr key={rule.id} className="hover:bg-[#FAF8F3]">
                             <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
                               {draft.erpStatus}
                             </td>
+                            {ruleSection === "STATUS" && (
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  disabled={savingRuleId === rule.id}
+                                  onClick={() =>
+                                    void handleToggleCheckParam(rule.id, !delegatesToParam)
+                                  }
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                                    delegatesToParam
+                                      ? "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C] hover:bg-[#FDE6C4]"
+                                      : "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
+                                  }`}
+                                >
+                                  {delegatesToParam
+                                    ? "Checks Analysis Param →"
+                                    : "Direct Rule (No Param)"}
+                                </button>
+                              </td>
+                            )}
                             <td className="px-3 py-2.5 text-center">
+                              {delegatesToParam ? null : (
                               <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[#2E3133]">
                                 <input
                                   type="checkbox"
@@ -1362,16 +1534,14 @@ export default function CapiFeedbackDashboardPage() {
                                   }
                                   className="h-4 w-4 accent-[#059669]"
                                 />
-                                <span
-                                  className={
-                                    draft.metaQualify ? "text-[#059669]" : "text-[#666A6E]"
-                                  }
-                                >
-                                  {draft.metaQualify ? "Yes" : "No"}
-                                </span>
+                                {draft.metaQualify && (
+                                  <span className="text-[#059669]">Yes</span>
+                                )}
                               </label>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 text-center">
+                              {delegatesToParam ? null : (
                               <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[#2E3133]">
                                 <input
                                   type="checkbox"
@@ -1386,16 +1556,14 @@ export default function CapiFeedbackDashboardPage() {
                                   }
                                   className="h-4 w-4 accent-[#D97D16]"
                                 />
-                                <span
-                                  className={
-                                    draft.projectQualify ? "text-[#B8660C]" : "text-[#666A6E]"
-                                  }
-                                >
-                                  {draft.projectQualify ? "Yes" : "No"}
-                                </span>
+                                {draft.projectQualify && (
+                                  <span className="text-[#B8660C]">Yes</span>
+                                )}
                               </label>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 text-center">
+                              {delegatesToParam ? null : (
                               <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[#2E3133]">
                                 <input
                                   type="checkbox"
@@ -1406,12 +1574,11 @@ export default function CapiFeedbackDashboardPage() {
                                   }
                                   className="h-4 w-4 accent-[#E11D48]"
                                 />
-                                <span
-                                  className={draft.isJunk ? "text-[#E11D48]" : "text-[#666A6E]"}
-                                >
-                                  {draft.isJunk ? "Yes" : "No"}
-                                </span>
+                                {draft.isJunk && (
+                                  <span className="text-[#E11D48]">Yes</span>
+                                )}
                               </label>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 whitespace-nowrap">
                               {isErpInactive ? (
@@ -1425,6 +1592,13 @@ export default function CapiFeedbackDashboardPage() {
                               )}
                             </td>
                             <td className="px-3 py-2.5">
+                              {delegatesToParam ? (
+                                <span className="inline-flex rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1 text-[11px] font-semibold text-[#B8660C]">
+                                  {isNotIntFallback
+                                    ? "Param -> else Not Interested"
+                                    : "Param -> else IN PROCESS"}
+                                </span>
+                              ) : (
                               <select
                                 aria-label={`Stage for ${rule.erpStatus}`}
                                 value={draft.crmStage}
@@ -1447,21 +1621,24 @@ export default function CapiFeedbackDashboardPage() {
                                 <option value="CONVERTED">CONVERTED</option>
                                 <option value="DISQUALIFIED">DISQUALIFIED</option>
                               </select>
+                              )}
                             </td>
                             <td className="px-3 py-2.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateRuleDraft(rule.id, { sendToCapi: !draft.sendToCapi })
-                                }
-                                className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
-                                  draft.sendToCapi
-                                    ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
-                                    : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]"
-                                }`}
-                              >
-                                {draft.sendToCapi ? "ON (Send CAPI)" : "OFF (Ignore)"}
-                              </button>
+                              {delegatesToParam ? (
+                                <span className="text-[11px] text-[#666A6E]">Via Param</span>
+                              ) : (
+                                <span
+                                  className={`inline-flex rounded-full border px-3 py-1 font-semibold ${
+                                    !draft.isJunk && (draft.metaQualify || draft.projectQualify)
+                                      ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
+                                      : "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]"
+                                  }`}
+                                >
+                                  {!draft.isJunk && (draft.metaQualify || draft.projectQualify)
+                                    ? "Auto ON (Send CAPI)"
+                                    : "OFF (Ignore)"}
+                                </span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5">
                               <input
