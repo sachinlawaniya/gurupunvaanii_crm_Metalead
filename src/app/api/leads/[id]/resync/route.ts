@@ -6,6 +6,10 @@ import { pingRedisOnce } from "@/lib/redis";
 import { deliverCapiEventForLead } from "@/lib/capi-sync";
 import { deliverErpSyncForLead } from "@/lib/erp-sync";
 import { invalidateAllDashboardCaches } from "@/lib/cache";
+import {
+  listProviderConfigs,
+  pushProviderLeadToStrategicErp,
+} from "@/lib/provider-webhook";
 
 const resyncSchema = z.object({
   target: z.enum(["ERP", "CAPI", "BOTH"]).default("BOTH"),
@@ -32,6 +36,7 @@ export async function POST(
   const queued: string[] = [];
   const errors: string[] = [];
   const redisUp = await pingRedisOnce();
+  const isProviderLead = (lead.platform ?? "").startsWith("PROVIDER:");
 
   const shouldRunErp =
     (target === "ERP" || target === "BOTH") &&
@@ -42,7 +47,25 @@ export async function POST(
       where: { id: lead.id },
       data: { erpSyncStatus: "PENDING", erpInDlq: false, erpLastError: null },
     });
-    if (redisUp) {
+    if (isProviderLead) {
+      const pKey = (lead.platform ?? "").slice(9);
+      const configs = await listProviderConfigs();
+      const cfg = configs.find((c) => c.providerKey === pKey);
+      const projectName = lead.erpProjectName?.trim() || cfg?.defaultProject?.trim() || "";
+      const erpSourceName = cfg?.erpSourceName?.trim() || cfg?.displayName || pKey;
+      if (!projectName) {
+        errors.push(`ERP skipped: Default Project set karein for provider "${pKey}".`);
+      } else {
+        const res = await pushProviderLeadToStrategicErp(lead.id, {
+          projectName,
+          erpSource: cfg?.erpSource || "Digital Marketing",
+          erpSourceName,
+          erpSourceDescription: cfg?.erpSourceDescription || cfg?.displayName || pKey,
+        });
+        if (res.synced) queued.push("ERP (Provider)");
+        else if (res.error) errors.push(res.error);
+      }
+    } else if (redisUp) {
       await enqueueErpSync({
         leadId: lead.id,
         leadgenId: lead.leadgenId,
@@ -63,6 +86,7 @@ export async function POST(
   }
 
   if (
+    !isProviderLead &&
     (target === "CAPI" || target === "BOTH") &&
     (lead.status === "QUALIFIED" || lead.status === "CONVERTED")
   ) {

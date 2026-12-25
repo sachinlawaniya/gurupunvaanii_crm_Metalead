@@ -9,10 +9,12 @@ import {
   CheckCircle2,
   Edit3,
   Plus,
+  Power,
   RefreshCw,
   Save,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import {
   EmptyState,
@@ -59,10 +61,29 @@ interface ErpProjectItem {
   name: string;
 }
 
+interface AutoCrossPitchRuleRow {
+  id: string;
+  platformKey: string;
+  sourceProject: string;
+  targetProject: string;
+  isEnabled: boolean;
+  enabledAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface PlatformOptionItem {
+  key: string;
+  label: string;
+}
+
 interface CrossPitchApiResponse {
   mappings: CrossPitchMappingRow[];
   projects: ErpProjectItem[];
   recentRecords: CrossPitchHistoryRow[];
+  autoRules?: AutoCrossPitchRuleRow[];
+  autoMasterEnabled?: boolean;
+  platformOptions?: PlatformOptionItem[];
 }
 
 const KNOWN_DEFAULT_PROJECTS = [
@@ -97,6 +118,13 @@ export function CrossPitchMappingTab({
     isActive: boolean;
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [autoPlatformKey, setAutoPlatformKey] = useState("");
+  const [autoSourceProject, setAutoSourceProject] = useState("ALL");
+  const [autoTargetProject, setAutoTargetProject] = useState("");
+  const [autoSubmitting, setAutoSubmitting] = useState(false);
+  const [autoBusyId, setAutoBusyId] = useState<string | null>(null);
+  const [masterBusy, setMasterBusy] = useState(false);
 
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
@@ -289,6 +317,202 @@ export function CrossPitchMappingTab({
     }
   };
 
+  const autoMasterEnabled = data?.autoMasterEnabled ?? true;
+  const autoRules = data?.autoRules ?? [];
+  const platformOptions = data?.platformOptions ?? [];
+  const activeMappingsForAuto = useMemo(
+    () => (data?.mappings ?? []).filter((m) => m.isActive),
+    [data]
+  );
+  const platformLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const opt of platformOptions) {
+      map.set(opt.key.toUpperCase(), opt.label);
+    }
+    return map;
+  }, [platformOptions]);
+
+  const handleToggleMasterAuto = async () => {
+    const nextEnabled = !autoMasterEnabled;
+    setMasterBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/cross-pitch-mappings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle_master", enabled: nextEnabled }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to update Auto Cross-Pitch switch");
+      showNotice(
+        nextEnabled
+          ? "Auto Cross-Pitch Master ON ho gaya hai. Active platform rules par ab nayi leads automatically push hongi."
+          : "Auto Cross-Pitch Master PAUSED (OFF) ho gaya hai. Koi bhi lead automatic cross-pitch nahi hogi.",
+        "ok"
+      );
+      clearClientCache("cross-pitch-mappings");
+      await loadData(true);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Toggle failed", "err");
+    } finally {
+      setMasterBusy(false);
+    }
+  };
+
+  const handleSaveAutoRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!autoPlatformKey.trim()) {
+      showNotice("Please select a Platform for Auto Cross-Pitch.", "err");
+      return;
+    }
+    if (!autoTargetProject.trim()) {
+      showNotice("Please select a mapped Target Project.", "err");
+      return;
+    }
+    if (
+      autoSourceProject !== "ALL" &&
+      autoSourceProject.trim().toLowerCase() === autoTargetProject.trim().toLowerCase()
+    ) {
+      showNotice("Source Project aur Target Project same nahi ho sakte.", "err");
+      return;
+    }
+    setAutoSubmitting(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/cross-pitch-mappings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "upsert_auto_rule",
+          platformKey: autoPlatformKey.trim(),
+          sourceProject: autoSourceProject || "ALL",
+          targetProject: autoTargetProject.trim(),
+          isEnabled: true,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to save Auto Cross-Pitch rule");
+      const label =
+        platformLabelMap.get(autoPlatformKey.trim().toUpperCase()) ?? autoPlatformKey.trim();
+      const sourceText =
+        autoSourceProject === "ALL" ? "All Projects" : autoSourceProject.trim();
+      showNotice(
+        `Auto Cross-Pitch rule enabled: "${label}" (${sourceText}) ki nayi leads ab "${autoTargetProject.trim()}" me automatic push hongi.`,
+        "ok"
+      );
+      setAutoPlatformKey("");
+      setAutoSourceProject("ALL");
+      setAutoTargetProject("");
+      clearClientCache("cross-pitch-mappings");
+      await loadData(true);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Failed to save auto rule", "err");
+    } finally {
+      setAutoSubmitting(false);
+    }
+  };
+
+  const handleChangeAutoRuleTarget = async (
+    rule: AutoCrossPitchRuleRow,
+    nextTargetProject: string
+  ) => {
+    if (!nextTargetProject || nextTargetProject === rule.targetProject) return;
+    if (
+      rule.sourceProject !== "ALL" &&
+      rule.sourceProject.trim().toLowerCase() === nextTargetProject.trim().toLowerCase()
+    ) {
+      showNotice("Source Project aur Target Project same nahi ho sakte.", "err");
+      return;
+    }
+    setAutoBusyId(rule.id);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/cross-pitch-mappings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_auto_rule",
+          id: rule.id,
+          targetProject: nextTargetProject,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to change target project");
+      const sourceLabel = rule.sourceProject === "ALL" ? "All Projects" : rule.sourceProject;
+      showNotice(
+        `Auto target updated: ${sourceLabel} ab "${nextTargetProject}" me push hoga.`,
+        "ok"
+      );
+      clearClientCache("cross-pitch-mappings");
+      await loadData(true);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Failed to change target", "err");
+    } finally {
+      setAutoBusyId(null);
+    }
+  };
+
+  const handleToggleAutoRule = async (rule: AutoCrossPitchRuleRow) => {
+    const nextEnabled = !rule.isEnabled;
+    setAutoBusyId(rule.id);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/cross-pitch-mappings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "toggle_auto_rule",
+          id: rule.id,
+          isEnabled: nextEnabled,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to toggle auto rule");
+      const label = platformLabelMap.get(rule.platformKey.toUpperCase()) ?? rule.platformKey;
+      showNotice(
+        nextEnabled
+          ? `Auto Cross-Pitch ON for ${label} -> ${rule.targetProject}.`
+          : `Auto Cross-Pitch OFF (Paused) for ${label}.`,
+        "ok"
+      );
+      clearClientCache("cross-pitch-mappings");
+      await loadData(true);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Failed to toggle rule", "err");
+    } finally {
+      setAutoBusyId(null);
+    }
+  };
+
+  const handleDeleteAutoRule = async (rule: AutoCrossPitchRuleRow) => {
+    const label = platformLabelMap.get(rule.platformKey.toUpperCase()) ?? rule.platformKey;
+    const sourceLabel = rule.sourceProject === "ALL" ? "All Projects" : rule.sourceProject;
+    if (
+      !window.confirm(
+        `Remove Auto Cross-Pitch rule for "${label}" (${sourceLabel}) -> "${rule.targetProject}"?`
+      )
+    ) {
+      return;
+    }
+    setAutoBusyId(rule.id);
+    setNotice(null);
+    try {
+      const res = await fetch(
+        `/api/cross-pitch-mappings?type=auto_rule&id=${encodeURIComponent(rule.id)}`,
+        { method: "DELETE" }
+      );
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Delete failed");
+      showNotice(`Removed Auto Cross-Pitch rule for ${label}.`, "ok");
+      clearClientCache("cross-pitch-mappings");
+      await loadData(true);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Delete failed", "err");
+    } finally {
+      setAutoBusyId(null);
+    }
+  };
+
   const mappings = data?.mappings ?? [];
   const totalSynced = mappings.reduce((s, m) => s + (m.stats?.synced ?? 0), 0);
   const totalFailed = mappings.reduce((s, m) => s + (m.stats?.failed ?? 0), 0);
@@ -302,7 +526,25 @@ export function CrossPitchMappingTab({
           Lead Dashboard me kisi project ki lead ko dusre target project me push karne ke liye
           yahan mapping set karein.
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={masterBusy || loading}
+            onClick={() => void handleToggleMasterAuto()}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+              autoMasterEnabled
+                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
+                : "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6]"
+            }`}
+            title="Master switch for Platform-wise Auto Cross-Pitching"
+          >
+            <Power className="h-3.5 w-3.5" />
+            {masterBusy
+              ? "Updating..."
+              : autoMasterEnabled
+                ? "Auto Cross-Pitch: ON"
+                : "Auto Cross-Pitch: OFF"}
+          </button>
           <Link
             href="/lead-dashboard"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0CFA3] bg-white px-3 py-1.5 font-semibold text-[#B8660C] hover:bg-[#FAF8F3]"
@@ -399,6 +641,240 @@ export function CrossPitchMappingTab({
           </div>
         </div>
       )}
+
+      <SectionCard
+        title="Platform & Project-Wise Auto Cross-Pitch (Automatic Mode)"
+        subtitle="Select Platform, Source Project (lead origin), and Target Project (destination). You can change targets or toggle ON/OFF anytime."
+        right={
+          <button
+            type="button"
+            disabled={masterBusy || loading}
+            onClick={() => void handleToggleMasterAuto()}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-50 ${
+              autoMasterEnabled
+                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
+                : "border-[#E5E0D5] bg-[#F5F2EB] text-[#666A6E] hover:bg-[#EDE8DD]"
+            }`}
+          >
+            <Zap className="h-3.5 w-3.5" />
+            {autoMasterEnabled ? "Master ON (Live)" : "Master OFF (Paused)"}
+          </button>
+        }
+      >
+        <form onSubmit={(e) => void handleSaveAutoRule(e)} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#2E3133]">
+                Select Platform <span className="text-[#E11D48]">*</span>
+              </label>
+              <select
+                value={autoPlatformKey}
+                onChange={(e) => setAutoPlatformKey(e.target.value)}
+                className="w-full rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-sm text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+              >
+                <option value="">Choose Platform...</option>
+                {platformOptions.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#2E3133]">
+                Source Project (Lead From)
+              </label>
+              <select
+                value={autoSourceProject}
+                onChange={(e) => setAutoSourceProject(e.target.value)}
+                className="w-full rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-sm text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+              >
+                <option value="ALL">All Projects (Any Source Project)</option>
+                {projectOptions.map((proj) => (
+                  <option key={proj} value={proj}>
+                    {proj}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#2E3133]">
+                Auto Target Project (Push To) <span className="text-[#E11D48]">*</span>
+              </label>
+              <select
+                value={autoTargetProject}
+                onChange={(e) => setAutoTargetProject(e.target.value)}
+                className="w-full rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-sm text-[#2E3133] focus:border-[#D97D16] focus:outline-none"
+              >
+                <option value="">Select Mapped Target Project...</option>
+                {activeMappingsForAuto.map((m) => (
+                  <option
+                    key={m.id}
+                    value={m.targetProject}
+                    disabled={
+                      autoSourceProject !== "ALL" &&
+                      m.targetProject.toLowerCase() === autoSourceProject.toLowerCase()
+                    }
+                  >
+                    {m.targetProject} ({m.erpSourceName})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={autoSubmitting || activeMappingsForAuto.length === 0}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#D97D16] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#B8660C] disabled:opacity-50"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                {autoSubmitting ? "Saving Rule..." : "Enable Auto Cross-Pitch"}
+              </button>
+            </div>
+          </div>
+
+          {activeMappingsForAuto.length === 0 && (
+            <div className="rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-xs text-[#7A4409]">
+              Pehle niche &ldquo;Add Cross-Pitch Target Project Mapping&rdquo; me kam se kam ek
+              Target Project map karein, fir use yahan Auto mode ke liye select kar sakte hain.
+            </div>
+          )}
+
+          {autoRules.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-[#E5E0D5]">
+              <table className="w-full min-w-[780px] text-left text-[13px]">
+                <thead className="border-b border-[#E5E0D5] bg-[#FAF8F3] text-xs font-semibold uppercase tracking-wide text-[#666A6E]">
+                  <tr>
+                    <th className="px-3 py-2.5">Platform</th>
+                    <th className="px-3 py-2.5">Source Project</th>
+                    <th className="px-3 py-2.5">Auto Target Project (Change Anytime)</th>
+                    <th className="px-3 py-2.5">Auto Status</th>
+                    <th className="px-3 py-2.5">Active Since</th>
+                    <th className="px-3 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5E0D5] bg-white">
+                  {autoRules.map((rule) => {
+                    const platformLabel =
+                      platformLabelMap.get(rule.platformKey.toUpperCase()) ?? rule.platformKey;
+                    const busy = autoBusyId === rule.id;
+                    const effectivelyActive = autoMasterEnabled && rule.isEnabled;
+                    const isAllSource = rule.sourceProject === "ALL";
+                    return (
+                      <tr key={rule.id} className="hover:bg-[#FAF8F3]">
+                        <td className="px-3 py-2.5 font-semibold text-[#2E3133]">
+                          <div>{platformLabel}</div>
+                          <div className="font-mono text-[10px] font-normal text-[#666A6E]">
+                            {rule.platformKey}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-xs">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-semibold ${
+                              isAllSource
+                                ? "border-[#E5E0D5] bg-[#F5F2EB] text-[#666A6E]"
+                                : "border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA]"
+                            }`}
+                          >
+                            {isAllSource ? "All Projects" : rule.sourceProject}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-xs font-semibold text-[#D97D16]">
+                          <div className="flex items-center gap-1.5">
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                            <select
+                              value={rule.targetProject}
+                              disabled={busy}
+                              onChange={(e) =>
+                                void handleChangeAutoRuleTarget(rule, e.target.value)
+                              }
+                              className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1 text-xs font-semibold text-[#D97D16] focus:border-[#D97D16] focus:outline-none disabled:opacity-50"
+                            >
+                              {activeMappingsForAuto.map((m) => (
+                                <option
+                                  key={m.id}
+                                  value={m.targetProject}
+                                  disabled={
+                                    !isAllSource &&
+                                    m.targetProject.toLowerCase() ===
+                                      rule.sourceProject.toLowerCase()
+                                  }
+                                >
+                                  {m.targetProject}
+                                </option>
+                              ))}
+                              {!activeMappingsForAuto.some(
+                                (m) =>
+                                  m.targetProject.toLowerCase() ===
+                                  rule.targetProject.toLowerCase()
+                              ) && (
+                                <option value={rule.targetProject}>
+                                  {rule.targetProject} (Inactive Mapping)
+                                </option>
+                              )}
+                            </select>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleAutoRule(rule)}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                              effectivelyActive
+                                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
+                                : rule.isEnabled
+                                  ? "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]"
+                                  : "border-[#E5E0D5] bg-[#F5F2EB] text-[#666A6E] hover:bg-[#EDE8DD]"
+                            }`}
+                          >
+                            <Power className="h-3 w-3" />
+                            {effectivelyActive
+                              ? "Auto ON"
+                              : rule.isEnabled
+                                ? "Rule ON (Master Paused)"
+                                : "Auto OFF"}
+                          </button>
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-[#666A6E] tabular-nums">
+                          {new Date(rule.enabledAt).toLocaleString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteAutoRule(rule)}
+                            className="inline-flex items-center gap-1 rounded border border-[#FECDD3] bg-[#FFF1F2] px-2 py-1 text-xs font-semibold text-[#E11D48] hover:bg-[#FFE4E6] disabled:opacity-50"
+                            title="Delete Auto Rule"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <p className="text-[11px] text-[#666A6E]">
+            Safety Guard: Specific Source Project rule (jaise EKA &rarr; Ernika) sabse pehle match
+            hota hai, uske baad &ldquo;All Projects&rdquo; fallback. Table se aap Target Project ya
+            ON/OFF kabhi bhi change kar sakte hain — purani leads flood nahi hongi (72h window) aur
+            strict 1-Time lock lagaa rahega.
+          </p>
+        </form>
+      </SectionCard>
 
       <SectionCard
         title="Add Cross-Pitch Target Project Mapping"

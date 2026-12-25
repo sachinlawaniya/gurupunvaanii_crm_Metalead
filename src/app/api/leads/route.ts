@@ -4,6 +4,11 @@ import { prisma } from "@/lib/db";
 import { getSessionConnectionId } from "@/lib/session";
 import { getOrSetCache } from "@/lib/cache";
 import { ensureCrossPitchTables } from "@/lib/cross-pitch";
+import { sweepAutoCrossPitchWebsiteLeads } from "@/lib/auto-cross-pitch";
+import {
+  formatProviderDisplayName,
+  listProviderConfigs,
+} from "@/lib/provider-webhook";
 import {
   fetchAllWebsiteLeadsSafe,
   NormalizedWebsiteLead,
@@ -61,12 +66,21 @@ async function computeLeadsGetPayload(
   const projectName = searchParams.get("projectName")?.trim() ?? "";
   const formId = searchParams.get("formId")?.trim() ?? "";
   const campaignId = searchParams.get("campaignId")?.trim() ?? "";
-  const platformParam = (searchParams.get("platform")?.trim().toUpperCase() ?? "") as
-    | ""
-    | "ALL"
-    | PlatformKey;
-  const includeMetaLeads = !platformParam || platformParam === "ALL" || platformParam === "META_LEAD_ADS";
-  const includeWebsiteLeads = !platformParam || platformParam === "ALL" || platformParam !== "META_LEAD_ADS";
+  const platformParamRaw = searchParams.get("platform")?.trim() ?? "";
+  const platformParam = platformParamRaw.toUpperCase();
+  const isProviderFilter =
+    platformParam === "PROVIDER" ||
+    platformParam === "PROVIDERS" ||
+    platformParam.startsWith("PROVIDER:");
+  const includeMetaLeads =
+    !platformParam ||
+    platformParam === "ALL" ||
+    platformParam === "META_LEAD_ADS" ||
+    isProviderFilter;
+  const includeWebsiteLeads =
+    !platformParam ||
+    platformParam === "ALL" ||
+    (!isProviderFilter && platformParam !== "META_LEAD_ADS");
   const startDateRaw = searchParams.get("startDate")?.trim() ?? "";
   const endDateRaw = searchParams.get("endDate")?.trim() ?? "";
   const todayStartRaw = searchParams.get("todayStart")?.trim() ?? "";
@@ -119,6 +133,16 @@ async function computeLeadsGetPayload(
   if (campaignId) {
     where.campaignId = campaignId === "unattributed" ? null : campaignId;
   }
+  if (platformParam === "META_LEAD_ADS") {
+    andFilters.push({
+      OR: [{ platform: null }, { NOT: { platform: { startsWith: "PROVIDER:" } } }],
+    });
+  } else if (platformParam === "PROVIDER" || platformParam === "PROVIDERS") {
+    andFilters.push({ platform: { startsWith: "PROVIDER:" } });
+  } else if (platformParam.startsWith("PROVIDER:")) {
+    const pKey = platformParamRaw.slice(9).trim().toLowerCase();
+    andFilters.push({ platform: `PROVIDER:${pKey}` });
+  }
   if (startDateRaw || endDateRaw) {
     let rangeStart: Date | undefined;
     let rangeEnd: Date | undefined;
@@ -152,6 +176,16 @@ async function computeLeadsGetPayload(
   }
   const scopeWhere: Prisma.LeadWhereInput = {};
   if (sessionConnectionId) scopeWhere.connectionId = sessionConnectionId;
+  if (platformParam === "META_LEAD_ADS") {
+    andFilters.push({
+      OR: [{ platform: null }, { NOT: { platform: { startsWith: "PROVIDER:" } } }],
+    });
+  } else if (platformParam === "PROVIDER" || platformParam === "PROVIDERS") {
+    andFilters.push({ platform: { startsWith: "PROVIDER:" } });
+  } else if (platformParam.startsWith("PROVIDER:")) {
+    const pKey = platformParamRaw.slice(9).trim().toLowerCase();
+    andFilters.push({ platform: `PROVIDER:${pKey}` });
+  }
   if (startDateRaw || endDateRaw) {
     let scopeStart: Date | undefined;
     let scopeEnd: Date | undefined;
@@ -172,17 +206,28 @@ async function computeLeadsGetPayload(
     }
   }
 
-  const [formMappings, hierarchyGroups, websiteFetch] = await Promise.all([
-    prisma.metaFormMapping.findMany({
-      select: { formId: true, formName: true, projectName: true },
-    }),
-    prisma.lead.groupBy({
-      by: ["formId", "campaignId", "campaignName", "erpProjectName"],
-      where: scopeWhere,
-      _count: { _all: true },
-    }),
-    fetchAllWebsiteLeadsSafe(),
-  ]);
+  const [formMappings, hierarchyGroups, websiteFetch, providerConfigs, crmPlatformGroups] =
+    await Promise.all([
+      prisma.metaFormMapping.findMany({
+        select: { formId: true, formName: true, projectName: true },
+      }),
+      prisma.lead.groupBy({
+        by: ["formId", "campaignId", "campaignName", "erpProjectName"],
+        where: scopeWhere,
+        _count: { _all: true },
+      }),
+      fetchAllWebsiteLeadsSafe(),
+      listProviderConfigs(),
+      prisma.lead.groupBy({
+        by: ["platform"],
+        where: scopeWhere,
+        _count: { _all: true },
+      }),
+    ]);
+
+  const providerDisplayMap = new Map(
+    providerConfigs.map((p) => [p.providerKey, p.displayName])
+  );
 
   const formInfoMap = new Map(
     formMappings.map((m) => [
@@ -224,6 +269,21 @@ async function computeLeadsGetPayload(
   const metaQueryLimit = includeWebsiteLeads ? page * limit : limit;
   const metaQuerySkip = includeWebsiteLeads ? 0 : (page - 1) * limit;
 
+  const funnelScopeWhere: Prisma.LeadWhereInput =
+    platformParam === "META_LEAD_ADS"
+      ? {
+          ...scopeWhere,
+          OR: [{ platform: null }, { NOT: { platform: { startsWith: "PROVIDER:" } } }],
+        }
+      : platformParam === "PROVIDER" || platformParam === "PROVIDERS"
+        ? { ...scopeWhere, platform: { startsWith: "PROVIDER:" } }
+        : platformParam.startsWith("PROVIDER:")
+          ? {
+              ...scopeWhere,
+              platform: `PROVIDER:${platformParamRaw.slice(9).trim().toLowerCase()}`,
+            }
+          : scopeWhere;
+
   const [
     leads,
     totalMetaFiltered,
@@ -249,22 +309,22 @@ async function computeLeadsGetPayload(
     includeMetaLeads ? prisma.lead.count({ where }) : Promise.resolve(0),
     prisma.lead.groupBy({
       by: ["status"],
-      where: scopeWhere,
+      where: funnelScopeWhere,
       _count: { _all: true },
     }),
     prisma.lead.groupBy({
       by: ["erpSyncStatus"],
-      where: scopeWhere,
+      where: funnelScopeWhere,
       _count: { _all: true },
     }),
     prisma.lead.groupBy({
       by: ["capiSyncStatus"],
-      where: scopeWhere,
+      where: funnelScopeWhere,
       _count: { _all: true },
     }),
     prisma.lead.count({
       where: {
-        ...scopeWhere,
+        ...funnelScopeWhere,
         OR: [{ erpInDlq: true }, { capiInDlq: true }],
       },
     }),
@@ -282,7 +342,7 @@ async function computeLeadsGetPayload(
     }),
     prisma.lead.groupBy({
       by: ["campaignId", "campaignName", "status", "capiSyncStatus"],
-      where: scopeWhere,
+      where: funnelScopeWhere,
       _count: { _all: true },
     }),
     prisma.lead.findFirst({
@@ -370,6 +430,8 @@ async function computeLeadsGetPayload(
     if (!Number.isNaN(e.getTime())) scopeEndMs = e.getTime();
   }
 
+  await sweepAutoCrossPitchWebsiteLeads(websiteFetch.leads);
+
   const websiteWithErp = await overlayErpStatusOnWebsiteLeads(websiteFetch.leads);
 
   const websiteInDateScope = websiteWithErp.filter((w) => {
@@ -380,7 +442,7 @@ async function computeLeadsGetPayload(
   });
 
   const websiteScopedByPlatform = websiteInDateScope.filter((w) =>
-    !platformParam || platformParam === "ALL" ? true : w.platform === platformParam
+    !platformParam || platformParam === "ALL" ? true : w.platform === (platformParam as PlatformKey)
   );
 
   const searchLower = search.toLowerCase();
@@ -552,11 +614,18 @@ async function computeLeadsGetPayload(
 
   const enrichedMetaLeads = leads.map((l) => {
     const mapped = l.formId ? formInfoMap.get(l.formId) : undefined;
+    const isProvider = (l.platform ?? "").startsWith("PROVIDER:");
+    const provKey = isProvider ? (l.platform ?? "").slice(9) : "";
+    const provLabel = isProvider
+      ? providerDisplayMap.get(provKey) ?? formatProviderDisplayName(provKey, provKey)
+      : null;
+
     return {
       ...l,
       recordOrigin: "META_CRM" as const,
-      platformLabel:
-        l.platform?.toLowerCase() === "ig"
+      platformLabel: isProvider
+        ? `Provider • ${provLabel}`
+        : l.platform?.toLowerCase() === "ig"
           ? "Meta (IG Lead Ad)"
           : l.platform?.toLowerCase() === "fb"
             ? "Meta (FB Lead Ad)"
@@ -637,34 +706,62 @@ async function computeLeadsGetPayload(
     }
   }
 
+  let pureMetaCount = 0;
+  const providerCountMap = new Map<string, number>();
+  for (const g of crmPlatformGroups) {
+    const plat = g.platform ?? "";
+    if (plat.startsWith("PROVIDER:")) {
+      const pKey = plat.slice(9);
+      providerCountMap.set(pKey, (providerCountMap.get(pKey) ?? 0) + g._count._all);
+    } else {
+      pureMetaCount += g._count._all;
+    }
+  }
+
   const platformCounts = {
-    META_LEAD_ADS: metaTotalCount,
+    META_LEAD_ADS: pureMetaCount,
     SEO: websiteInDateScope.filter((w) => w.platform === "SEO").length,
     META_WEBSITE: websiteInDateScope.filter((w) => w.platform === "META_WEBSITE").length,
     GOOGLE_ADS: websiteInDateScope.filter((w) => w.platform === "GOOGLE_ADS").length,
   };
 
+  const providerBreakdownItems = providerConfigs.map((cfg) => ({
+    platform: `PROVIDER:${cfg.providerKey}`,
+    label: `Provider — ${cfg.displayName}`,
+    total: providerCountMap.get(cfg.providerKey) ?? 0,
+  }));
+  for (const [pKey, cnt] of providerCountMap.entries()) {
+    if (!providerDisplayMap.has(pKey)) {
+      providerBreakdownItems.push({
+        platform: `PROVIDER:${pKey}`,
+        label: `Provider — ${formatProviderDisplayName(pKey, pKey)}`,
+        total: cnt,
+      });
+    }
+  }
+
   const platformBreakdown = [
     {
-      platform: "META_LEAD_ADS" as const,
+      platform: "META_LEAD_ADS",
       label: "Meta — Lead Ads",
       total: platformCounts.META_LEAD_ADS,
     },
     {
-      platform: "SEO" as const,
+      platform: "SEO",
       label: "SEO — Website",
       total: platformCounts.SEO,
     },
     {
-      platform: "META_WEBSITE" as const,
+      platform: "META_WEBSITE",
       label: "Meta — Website (UTM)",
       total: platformCounts.META_WEBSITE,
     },
     {
-      platform: "GOOGLE_ADS" as const,
+      platform: "GOOGLE_ADS",
       label: "Google Ads — Website",
       total: platformCounts.GOOGLE_ADS,
     },
+    ...providerBreakdownItems,
   ];
 
   return {

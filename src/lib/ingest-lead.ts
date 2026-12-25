@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger";
 import { enqueueErpSync, type LeadIngestionJobData } from "@/lib/queues";
 import { pingRedisOnce } from "@/lib/redis";
 import { deliverErpSyncForLead } from "@/lib/erp-sync";
+import { maybeAutoCrossPitchCrmLead } from "@/lib/auto-cross-pitch";
 import { getPageOrUserToken, metaGraphFetch } from "@/lib/meta-client";
 import {
   applyFormMappingAndNormalize,
@@ -262,6 +263,8 @@ export async function ingestSingleLead(
       })
       .catch(() => {});
   }
+
+  await maybeAutoCrossPitchCrmLead(createdLeadId);
 
   logger.info({ leadId: createdLeadId, leadgen_id, outboxEventId, erpDispatched }, "Lead ingested and normalized");
   return { leadId: createdLeadId, erpDispatched };

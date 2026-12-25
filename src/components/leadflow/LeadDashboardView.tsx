@@ -179,6 +179,7 @@ interface LeadsApiResponse {
 
 function getPlatformPillClass(platform?: string | null): string {
   const p = (platform ?? "").toUpperCase();
+  if (p.startsWith("PROVIDER:")) return "border-violet-200 bg-violet-50 text-violet-700";
   if (p === "SEO") return "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]";
   if (p === "GOOGLE_ADS") return "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]";
   if (p === "META_WEBSITE") return "border-indigo-200 bg-indigo-50 text-indigo-700";
@@ -1468,17 +1469,22 @@ export function LeadDashboardView() {
                             lead.platform
                           )}`}
                         >
-                          {lead.platform?.toLowerCase() === "ig"
-                            ? "IG"
-                            : lead.platform?.toLowerCase() === "fb"
-                              ? "FB"
-                              : lead.platform === "SEO"
-                                ? "SEO"
-                                : lead.platform === "GOOGLE_ADS"
-                                  ? "G-Ads"
-                                  : lead.platform === "META_WEBSITE"
-                                    ? "Meta Web"
-                                    : "META"}
+                          {lead.platform?.startsWith("PROVIDER:")
+                            ? lead.platform
+                                .slice(9)
+                                .replace(/_/g, " ")
+                                .toUpperCase()
+                            : lead.platform?.toLowerCase() === "ig"
+                              ? "IG"
+                              : lead.platform?.toLowerCase() === "fb"
+                                ? "FB"
+                                : lead.platform === "SEO"
+                                  ? "SEO"
+                                  : lead.platform === "GOOGLE_ADS"
+                                    ? "G-Ads"
+                                    : lead.platform === "META_WEBSITE"
+                                      ? "Meta Web"
+                                      : "META"}
                         </span>
                         <span
                           className="truncate font-semibold text-[#2E3133]"

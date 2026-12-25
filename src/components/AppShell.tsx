@@ -23,6 +23,7 @@ import {
   Target,
   TrendingUp,
   Users,
+  Webhook,
   X,
 } from "lucide-react";
 
@@ -149,6 +150,13 @@ const INTEGRATION_NAV: NavItem[] = [
     iconActiveClass: "bg-cyan-600 text-white shadow-xs",
   },
   {
+    href: "/providers",
+    label: "Provider Webhooks",
+    icon: Webhook,
+    iconIdleClass: "bg-violet-50 text-violet-600 ring-1 ring-violet-200/70",
+    iconActiveClass: "bg-violet-600 text-white shadow-xs",
+  },
+  {
     href: "/sync-monitor",
     matchPaths: ["/sync-monitor", "/monitoring"],
     label: "Sync Monitor",
@@ -184,6 +192,7 @@ const BREADCRUMBS: Record<string, { group: string; page: string }> = {
   "/spend-analytics": { group: "Workspace", page: "Spend & ROI" },
   "/social-audit": { group: "Workspace", page: "Social Media Audit" },
   "/connected-apps": { group: "Integration", page: "Connected Apps" },
+  "/providers": { group: "Integration", page: "Provider Webhooks" },
   "/mappings": { group: "Integration", page: "Connected Apps" },
   "/sync-monitor": { group: "Integration", page: "Sync Monitor" },
   "/monitoring": { group: "Integration", page: "Sync Monitor" },
@@ -611,6 +620,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <option value="SEO">SEO — Website</option>
                   <option value="META_WEBSITE">Meta — Website (UTM)</option>
                   <option value="GOOGLE_ADS">Google Ads — Website</option>
+                  <option value="PROVIDERS">Providers (Kenyt / MCube / Partner)</option>
                 </select>
               </div>
 

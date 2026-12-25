@@ -37,6 +37,7 @@ enum SyncStatus {
 enum WebhookSource {
   META
   ERP
+  PROVIDER
 }
 
 enum WebhookLogStatus {
@@ -395,4 +396,34 @@ model CrossPitchRecord {
   @@index([targetProject])
   @@index([crossPitchedAt])
   @@map("cross_pitch_records")
+}
+
+model ProviderConfig {
+  id                   String   @id @default(cuid())
+  providerKey          String   @unique
+  displayName          String
+  defaultProject       String?
+  erpSource            String   @default("Digital Marketing")
+  erpSourceName        String?
+  erpSourceDescription String   @default("")
+  autoPushErp          Boolean  @default(false)
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@map("provider_configs")
+}
+
+model AutoCrossPitchRule {
+  id            String   @id @default(cuid())
+  platformKey   String
+  sourceProject String   @default("ALL")
+  targetProject String
+  isEnabled     Boolean  @default(true)
+  enabledAt     DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([platformKey, sourceProject])
+  @@map("auto_cross_pitch_rules")
 }

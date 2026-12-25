@@ -25,7 +25,12 @@ export async function GET(request: NextRequest) {
   const onlyErpUpdated = searchParams.get("onlyErpUpdated") === "true";
 
   const sessionConnectionId = await getSessionConnectionId();
-  const scopeWhere = sessionConnectionId ? { connectionId: sessionConnectionId } : {};
+  const nonProviderScope = {
+    OR: [{ platform: null }, { NOT: { platform: { startsWith: "PROVIDER:" } } }],
+  };
+  const scopeWhere = sessionConnectionId
+    ? { connectionId: sessionConnectionId, ...nonProviderScope }
+    : nonProviderScope;
 
   const andConditions: Array<Record<string, unknown>> = [];
   if (onlyErpUpdated) {
@@ -61,8 +66,7 @@ export async function GET(request: NextRequest) {
     await Promise.all([
       prisma.lead.findMany({
         where: {
-          ...scopeWhere,
-          ...(andConditions.length > 0 ? { AND: andConditions } : {}),
+          AND: [scopeWhere, ...andConditions],
         },
         orderBy: [{ erpStatusUpdatedAt: "desc" }, { metaCreatedTime: "desc" }, { createdAt: "desc" }],
         take: 100,
@@ -104,16 +108,16 @@ export async function GET(request: NextRequest) {
         take: 50,
       }),
       prisma.lead.count({
-        where: { ...scopeWhere, erpStatus: { not: null } },
+        where: { AND: [scopeWhere, { erpStatus: { not: null } }] },
       }),
       prisma.lead.count({
-        where: { ...scopeWhere, erpVerificationStatus: "VERIFIED" },
+        where: { AND: [scopeWhere, { erpVerificationStatus: "VERIFIED" }] },
       }),
       prisma.lead.count({
-        where: { ...scopeWhere, capiSyncStatus: "SYNCED" },
+        where: { AND: [scopeWhere, { capiSyncStatus: "SYNCED" }] },
       }),
       prisma.lead.count({
-        where: { ...scopeWhere, capiSyncStatus: "FAILED" },
+        where: { AND: [scopeWhere, { capiSyncStatus: "FAILED" }] },
       }),
     ]);
 

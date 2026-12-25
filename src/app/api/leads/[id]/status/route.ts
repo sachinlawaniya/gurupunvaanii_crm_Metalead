@@ -32,8 +32,10 @@ export async function PATCH(
   }
 
   const nextStatus = parsed.data.status as LeadStatus;
+  const isProviderLead = (lead.platform ?? "").startsWith("PROVIDER:");
   const capiAutoPaused = await isCapiAutoPushPaused();
-  const isCapiEligible = nextStatus === "QUALIFIED" || nextStatus === "CONVERTED";
+  const isCapiEligible =
+    !isProviderLead && (nextStatus === "QUALIFIED" || nextStatus === "CONVERTED");
   const shouldTriggerCapi =
     isCapiEligible && (parsed.data.sendToCapi === true || !capiAutoPaused);
 

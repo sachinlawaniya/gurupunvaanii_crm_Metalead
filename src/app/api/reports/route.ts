@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { getOrSetCache } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { getSessionConnectionId } from "@/lib/session";
+import { formatProviderDisplayName } from "@/lib/provider-webhook";
 import {
   fetchAllWebsiteLeadsSafe,
   overlayErpStatusOnWebsiteLeads,
@@ -846,13 +847,28 @@ export async function GET(request: NextRequest) {
     };
 
     for (const l of leads) {
-      const rawPlat = (l.platform ?? "").trim().toLowerCase();
+      const rawPlat = (l.platform ?? "").trim();
+      const rawPlatLower = rawPlat.toLowerCase();
+      if (rawPlat.startsWith("PROVIDER:")) {
+        const pKey = rawPlat.slice(9);
+        const display = formatProviderDisplayName(pKey, pKey);
+        recordComparison({
+          platformKey: rawPlat,
+          platformLabel: `Provider — ${display}`,
+          filterParam: rawPlat,
+          projectName: getProjectForLead(l.formId, l.campaignName),
+          status: l.status,
+          erpSynced: l.erpSyncStatus === "SYNCED",
+          capiSynced: false,
+        });
+        continue;
+      }
       const platformKey =
-        rawPlat === "fb" ? "META_FB" : rawPlat === "ig" ? "META_IG" : "META_OTHER";
+        rawPlatLower === "fb" ? "META_FB" : rawPlatLower === "ig" ? "META_IG" : "META_OTHER";
       const platformLabel =
-        rawPlat === "fb"
+        rawPlatLower === "fb"
           ? "Meta — Facebook (FB Lead Ads)"
-          : rawPlat === "ig"
+          : rawPlatLower === "ig"
             ? "Meta — Instagram (IG Lead Ads)"
             : "Meta — Lead Ads (Unspecified)";
       recordComparison({
