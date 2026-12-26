@@ -67,6 +67,7 @@ const PARAM_ALIASES: Record<string, string[]> = {
     "site schedule visit",
   ],
   "inventory issue": ["inventory issue", "inventory mismatch"],
+  "wrong number": ["wrong number", "wrong no", "wrong no.", "invalid number"],
 };
 
 export function findErpRuleInList(
@@ -1045,6 +1046,7 @@ export const DEFAULT_ERP_STATUS_RULES: Array<{
     erpStatus: "Wrong Number",
     ruleType: "ANALYSIS_PARAMETER",
     crmStage: "DISQUALIFIED",
+    isJunk: true,
     sendToCapi: false,
     capiEventName: "QualifiedLead",
     description: "Analysis Parameter • Junk • Push to Meta: FALSE",
