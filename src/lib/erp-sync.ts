@@ -418,30 +418,13 @@ export async function deliverErpSyncForLead(params: {
 }
 
 /**
- * Builds clean customer comments for Cross-Pitch pushes WITHOUT any mention of
- * the previous project, previous campaign, or "Cross-Pitched from ..." tags.
+ * Cross-Pitch ERP pushes always keep the ERP comment field (field15716) blank
+ * so no previous project context, form answers, or cross-pitch notes are sent.
  */
-export function buildCrossPitchErpComments(lead: {
+export function buildCrossPitchErpComments(_lead?: {
   customFields?: unknown;
 }): string {
-  const parts: string[] = [];
-  if (
-    lead.customFields &&
-    typeof lead.customFields === "object" &&
-    !Array.isArray(lead.customFields)
-  ) {
-    for (const [k, v] of Object.entries(lead.customFields as Record<string, unknown>)) {
-      if (k === "comments" || k === "pageUrl" || k === "utmSource" || k === "utmMedium" || k === "utmCampaign" || k === "otpStatus") {
-        continue;
-      }
-      if (v !== null && v !== undefined && String(v).trim() !== "") {
-        const cleanKey = k.replace(/^_+|_+$/g, "").replace(/_/g, " ");
-        const cleanVal = String(v).replace(/_/g, " ").trim();
-        parts.push(`${cleanKey}: ${cleanVal}`);
-      }
-    }
-  }
-  return parts.join(" | ").slice(0, 900);
+  return "";
 }
 
 export function buildStrategicErpCrossPitchUrl(
