@@ -204,6 +204,7 @@ const BREADCRUMBS: Record<string, { group: string; page: string }> = {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const isEmbedRoute = pathname === "/embed" || pathname.startsWith("/embed/");
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [lastSyncLabel, setLastSyncLabel] = useState<string | null>(null);
@@ -286,6 +287,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    if (isEmbedRoute) {
+      return;
+    }
     let active = true;
     fetch("/api/meta/health")
       .then((res) => (res.ok ? res.json() : null))
@@ -298,7 +302,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [pathname]);
+  }, [isEmbedRoute, pathname]);
 
   useEffect(() => {
     const onUpdated = (ev: Event) => {
@@ -553,6 +557,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
     </div>
   );
+
+  if (isEmbedRoute) {
+    return (
+      <div className="min-h-screen bg-[#F9F8F6] text-[#2E3133]">
+        <main className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6">
+          {children}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F9F8F6] text-[#2E3133] lg:flex">

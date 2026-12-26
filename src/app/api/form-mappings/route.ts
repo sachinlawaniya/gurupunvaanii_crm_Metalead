@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { getEnv } from "@/lib/env";
+import { invalidateAllDashboardCaches } from "@/lib/cache";
+import { deliverErpSyncForLead } from "@/lib/erp-sync";
+import { enqueueErpSync } from "@/lib/queues";
+import { pingRedisOnce } from "@/lib/redis";
 import { getSessionConnectionId } from "@/lib/session";
 import {
   getActiveMetaUserToken,
@@ -307,6 +312,18 @@ export async function POST(request: NextRequest) {
 
     const d = parsed.data;
     const sessionConnectionId = await getSessionConnectionId();
+    let resolvedConnectionId = sessionConnectionId;
+    if (!resolvedConnectionId) {
+      const pageRow = await prisma.metaPage.findUnique({
+        where: { pageId: d.pageId },
+        select: { connectionId: true },
+      });
+      resolvedConnectionId = pageRow?.connectionId ?? null;
+    }
+    if (!resolvedConnectionId) {
+      const activeToken = await getActiveMetaUserToken(null);
+      resolvedConnectionId = activeToken?.connectionId ?? null;
+    }
     const parsedCreated = d.formCreatedTime ? new Date(d.formCreatedTime) : null;
     const validCreated =
       parsedCreated && !Number.isNaN(parsedCreated.getTime()) ? parsedCreated : null;
@@ -333,7 +350,7 @@ export async function POST(request: NextRequest) {
         defaultValues: {
           source: d.erpSource || "Meta Lead Ad",
         },
-        connectionId: sessionConnectionId,
+        connectionId: resolvedConnectionId,
       },
       update: {
         projectName: d.projectName,
@@ -347,7 +364,82 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({ mapping: saved });
+    const retriedSkipped = {
+      total: 0,
+      synced: 0,
+      queued: 0,
+      failed: 0,
+    };
+
+    const env = getEnv();
+    const mappingReadyForErp =
+      env.ERP_SYNC_ENABLED &&
+      saved.erpEnabled &&
+      Boolean(
+        saved.projectName?.trim() &&
+          saved.erpSource?.trim() &&
+          saved.erpSourceName?.trim()
+      );
+
+    if (mappingReadyForErp) {
+      const redisUp = await pingRedisOnce();
+      const skippedLeads = await prisma.lead.findMany({
+        where: {
+          formId: saved.formId,
+          erpSyncStatus: "SKIPPED",
+          erpLeadId: null,
+        },
+        select: { id: true, leadgenId: true },
+        orderBy: { createdAt: "desc" },
+        ...(redisUp ? {} : { take: 25 }),
+      });
+
+      if (skippedLeads.length > 0) {
+        retriedSkipped.total = skippedLeads.length;
+        const targetIds = skippedLeads.map((l) => l.id);
+
+        await prisma.lead.updateMany({
+          where: { id: { in: targetIds } },
+          data: { erpSyncStatus: "PENDING", erpInDlq: false, erpLastError: null },
+        });
+
+        if (redisUp) {
+          for (const lead of skippedLeads) {
+            await enqueueErpSync({
+              leadId: lead.id,
+              leadgenId: lead.leadgenId,
+              isManualRetry: true,
+            });
+            retriedSkipped.queued += 1;
+          }
+        } else {
+          // Process in bounded batches so saving mapping stays fast on serverless
+          const chunkSize = 5;
+          for (let i = 0; i < skippedLeads.length; i += chunkSize) {
+            const chunk = skippedLeads.slice(i, i + chunkSize);
+            const results = await Promise.allSettled(
+              chunk.map((lead) =>
+                deliverErpSyncForLead({
+                  leadId: lead.id,
+                  source: "DASHBOARD",
+                })
+              )
+            );
+            for (const res of results) {
+              if (res.status === "fulfilled" && res.value.synced) {
+                retriedSkipped.synced += 1;
+              } else {
+                retriedSkipped.failed += 1;
+              }
+            }
+          }
+        }
+
+        await invalidateAllDashboardCaches();
+      }
+    }
+
+    return NextResponse.json({ mapping: saved, retriedSkipped });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to save form mapping";
     return NextResponse.json({ error: message }, { status: 500 });

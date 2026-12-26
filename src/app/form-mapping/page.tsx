@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
@@ -94,10 +95,16 @@ function isRowMapped(row: FormMappingRow): boolean {
 }
 
 export default function FormMappingPage() {
+  const pathname = usePathname();
+  const isEmbedOnly = pathname === "/embed" || pathname.startsWith("/embed/");
   const [activeTab, setActiveTab] = useState<"forms" | "cross-pitch">("forms");
+  const effectiveTab: "forms" | "cross-pitch" = isEmbedOnly ? "forms" : activeTab;
   const [rows, setRows] = useState<FormMappingRow[]>([]);
 
   useEffect(() => {
+    if (isEmbedOnly) {
+      return;
+    }
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get("tab") === "cross-pitch") {
@@ -114,7 +121,7 @@ export default function FormMappingPage() {
     };
     window.addEventListener("leadflow:form-mapping-tab", onTabEvent);
     return () => window.removeEventListener("leadflow:form-mapping-tab", onTabEvent);
-  }, []);
+  }, [isEmbedOnly]);
   const [drafts, setDrafts] = useState<Record<string, DraftValues>>({});
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -386,7 +393,16 @@ export default function FormMappingPage() {
           erpEnabled: shouldEnableErp,
         }),
       });
-      const json = (await res.json()) as { mapping?: FormMappingRow; error?: string };
+      const json = (await res.json()) as {
+        mapping?: FormMappingRow;
+        retriedSkipped?: {
+          total: number;
+          synced: number;
+          queued: number;
+          failed: number;
+        };
+        error?: string;
+      };
       if (!res.ok || !json.mapping) {
         throw new Error(json.error ?? "Save failed");
       }
@@ -396,9 +412,20 @@ export default function FormMappingPage() {
       updateDraft(row.formId, { erpEnabled: saved.erpEnabled });
       setSavedFlashId(row.formId);
       setTimeout(() => setSavedFlashId((curr) => (curr === row.formId ? null : curr)), 2500);
+
+      const retried = json.retriedSkipped;
+      let retriedSuffix = "";
+      if (retried && retried.total > 0) {
+        const parts: string[] = [];
+        if (retried.synced > 0) parts.push(`${retried.synced} synced`);
+        if (retried.queued > 0) parts.push(`${retried.queued} queued`);
+        if (retried.failed > 0) parts.push(`${retried.failed} failed`);
+        retriedSuffix = ` Auto-retried ${retried.total} previously skipped lead(s) (${parts.join(", ")}).`;
+      }
+
       setBanner({
         type: "info",
-        text: `Saved ERP mapping for "${saved.formName ?? saved.formId}" (${saved.projectName} → ${saved.erpSourceName}).`,
+        text: `Saved ERP mapping for "${saved.formName ?? saved.formId}" (${saved.projectName} → ${saved.erpSourceName}).${retriedSuffix}`,
       });
     } catch (err) {
       setBanner({
@@ -466,12 +493,12 @@ export default function FormMappingPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[28px] font-bold tracking-tight text-[#2E3133] sm:text-[30px]">
-            {activeTab === "cross-pitch"
+            {effectiveTab === "cross-pitch"
               ? "Cross-Pitch Mapping (Project → ERP)"
               : "Form Mapping (Meta → ERP)"}
           </h1>
           <p className="mt-1 text-sm text-[#666A6E]">
-            {activeTab === "cross-pitch" ? (
+            {effectiveTab === "cross-pitch" ? (
               <>
                 Configure target-project{" "}
                 <strong className="text-[#2E3133]">ERP Source (Digital Marketing)</strong>,{" "}
@@ -492,26 +519,28 @@ export default function FormMappingPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Mapping mode"
-            value={activeTab}
-            onChange={(e) => {
-              const next = e.target.value as "forms" | "cross-pitch";
-              setActiveTab(next);
-              window.history.replaceState(
-                null,
-                "",
-                next === "cross-pitch" ? "/form-mapping?tab=cross-pitch" : "/form-mapping"
-              );
-              window.dispatchEvent(
-                new CustomEvent("leadflow:form-mapping-tab", { detail: { tab: next } })
-              );
-            }}
-            className="rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-xs font-bold text-[#7A4409] focus:border-[#D97D16] focus:outline-none"
-          >
-            <option value="forms">Form Mapping ({rows.length})</option>
-            <option value="cross-pitch">Cross-Pitch Mapping</option>
-          </select>
+          {!isEmbedOnly && (
+            <select
+              aria-label="Mapping mode"
+              value={effectiveTab}
+              onChange={(e) => {
+                const next = e.target.value as "forms" | "cross-pitch";
+                setActiveTab(next);
+                window.history.replaceState(
+                  null,
+                  "",
+                  next === "cross-pitch" ? "/form-mapping?tab=cross-pitch" : "/form-mapping"
+                );
+                window.dispatchEvent(
+                  new CustomEvent("leadflow:form-mapping-tab", { detail: { tab: next } })
+                );
+              }}
+              className="rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-xs font-bold text-[#7A4409] focus:border-[#D97D16] focus:outline-none"
+            >
+              <option value="forms">Form Mapping ({rows.length})</option>
+              <option value="cross-pitch">Cross-Pitch Mapping</option>
+            </select>
+          )}
 
           <button
             type="button"
@@ -521,7 +550,7 @@ export default function FormMappingPage() {
             <FolderPlus className="h-3.5 w-3.5 text-[#D97D16]" />
             + Add / Manage Projects ({projectSuggestions.length})
           </button>
-          {activeTab === "forms" && (
+          {effectiveTab === "forms" && (
             <button
               type="button"
               disabled={syncing}
@@ -616,7 +645,7 @@ export default function FormMappingPage() {
         </div>
       )}
 
-      {activeTab === "cross-pitch" ? (
+      {effectiveTab === "cross-pitch" ? (
         <CrossPitchMappingTab externalProjects={projectSuggestions} />
       ) : (
         <>
