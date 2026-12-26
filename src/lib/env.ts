@@ -30,7 +30,7 @@ const envSchema = z.object({
     .transform((v) => v.toLowerCase() === "true"),
   ERP_SYNC_ENDPOINT: z.string().optional().default(""),
   ERP_API_KEY: z.string().optional().default(""),
-  ERP_SYNC_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  ERP_SYNC_TIMEOUT_MS: z.coerce.number().int().positive().default(25000),
   ERP_RETURN_WEBHOOK_SECRET: z.string().optional().default(""),
 
   RECONCILIATION_LOOKBACK_HOURS: z.coerce.number().int().positive().default(48),

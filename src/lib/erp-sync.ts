@@ -257,8 +257,9 @@ export async function deliverErpSyncForLead(params: {
     }
   }
 
+  const erpTimeoutMs = Math.max(env.ERP_SYNC_TIMEOUT_MS, 25000);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), env.ERP_SYNC_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), erpTimeoutMs);
 
   const payloadSnapshot = isStrategicErp
     ? {
@@ -537,8 +538,9 @@ export async function deliverCrossPitchToErp(params: {
   const isStrategicErp =
     endpoint.includes("strategicerpcloud.com") || endpoint.includes("SaveFormField.do");
 
+  const erpTimeoutMs = Math.max(env.ERP_SYNC_TIMEOUT_MS, 25000);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), env.ERP_SYNC_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), erpTimeoutMs);
 
   try {
     let res: Response;

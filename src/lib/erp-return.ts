@@ -1496,6 +1496,18 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
 
   const shouldAutoDispatchCapi = !capiAutoPaused && eligibleForCapi && !alreadySyncedSameStage;
 
+  // If StrategicERP confirms this exact lead (mobile + project + source) via return webhook,
+  // any earlier timeout/abort failure is reconciled to SYNCED so users don't see false FAILED or duplicate-retry.
+  const verifiedSyncPatch =
+    match.verificationStatus === "VERIFIED" && lead.erpSyncStatus !== "SYNCED"
+      ? {
+          erpSyncStatus: "SYNCED" as const,
+          erpInDlq: false,
+          erpLastError: null,
+          erpSyncedAt: lead.erpSyncedAt ?? new Date(),
+        }
+      : {};
+
   await prisma.$transaction(async (tx) => {
     await tx.lead.update({
       where: { id: lead.id },
@@ -1508,6 +1520,7 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
         erpStatusUpdatedAt: new Date(),
         erpVerificationStatus: match.verificationStatus,
         erpVerificationNotes: match.verificationNotes,
+        ...verifiedSyncPatch,
         conversionValue:
           input.value !== null && input.value !== undefined ? input.value : lead.conversionValue,
         currency: input.currency?.trim() || lead.currency,
