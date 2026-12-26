@@ -1533,7 +1533,6 @@ export default function CapiFeedbackDashboardPage() {
                         <th className="px-3 py-3 text-center">Meta Qualify</th>
                         <th className="px-3 py-3 text-center">Project Qualify</th>
                         <th className="px-3 py-3 text-center">Junk</th>
-                        <th className="px-3 py-3">ERP Flag</th>
                         <th className="px-3 py-3">LeadFlow Stage</th>
                         <th className="px-3 py-3">Pushed to Meta (CAPI)</th>
                         <th className="px-3 py-3">Meta Event</th>
@@ -1554,7 +1553,6 @@ export default function CapiFeedbackDashboardPage() {
                         })
                         .map((rule) => {
                         const draft = ruleDrafts[rule.id] ?? rule;
-                        const isErpInactive = (draft.description ?? "").includes("Inactive in ERP");
                         const delegatesToParam =
                           ruleSection === "STATUS" && Boolean(draft.checkAnalysisParam);
                         const isNotIntFallback =
@@ -1645,17 +1643,6 @@ export default function CapiFeedbackDashboardPage() {
                                   <span className="text-[#E11D48]">Yes</span>
                                 )}
                               </label>
-                              )}
-                            </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap">
-                              {isErpInactive ? (
-                                <span className="inline-flex rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-2 py-0.5 text-[10px] font-semibold text-[#E11D48]">
-                                  In Active: true
-                                </span>
-                              ) : (
-                                <span className="inline-flex rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#059669]">
-                                  Active
-                                </span>
                               )}
                             </td>
                             <td className="px-3 py-2.5">

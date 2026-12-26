@@ -36,6 +36,8 @@ const STATUS_ALIASES: Record<string, string[]> = {
   ],
   "sent to inquiry": [
     "ste",
+    "site to enquiry",
+    "site to inquiry",
     "site enquiry",
     "sent to inquiry",
     "send to enquiry",
@@ -445,7 +447,7 @@ export async function ensureErpStatusRuleColumns(): Promise<void> {
           VALUES (
             'c8stgsiteenquiry00001', 'Site Enquiry', 'STATUS', false, 'CONVERTED'::"LeadStatus", 'SITE_VISITED',
             false, true, false, true,
-            'Purchase', 'Direct Status: STE (Site Enquiry) — Site Visited (Meta Push Yes)', true, NOW(), NOW()
+            'Purchase', 'Direct Status: STE (Site to Enquiry) — Site Visited (Meta Push Yes)', true, NOW(), NOW()
           )
           ON CONFLICT ("erpStatus", "ruleType") DO UPDATE SET
             "checkAnalysisParam" = false,
@@ -500,7 +502,7 @@ export async function ensureErpStatusRuleColumns(): Promise<void> {
             "capiEventName" = 'Purchase',
             "updatedAt" = NOW()
           WHERE "ruleType" = 'STATUS'
-            AND LOWER("erpStatus") IN ('ste', 'site enquiry', 'sent to inquiry', 'send to enquiry', 'site visit done');
+            AND LOWER("erpStatus") IN ('ste', 'site to enquiry', 'site to inquiry', 'site enquiry', 'sent to inquiry', 'send to enquiry', 'site visit done');
         `);
         await prisma.$executeRawUnsafe(`
           UPDATE "erp_status_rules" SET
@@ -570,7 +572,7 @@ export async function ensureErpStatusRuleColumns(): Promise<void> {
             "capiEventName" = 'Purchase',
             "updatedAt" = NOW()
           WHERE "ruleType" = 'STATUS'
-            AND LOWER("erpStatus") IN ('ste', 'site enquiry', 'sent to inquiry', 'send to enquiry', 'site visit done');
+            AND LOWER("erpStatus") IN ('ste', 'site to enquiry', 'site to inquiry', 'site enquiry', 'sent to inquiry', 'send to enquiry', 'site visit done');
         `);
         await prisma.$executeRawUnsafe(`
           UPDATE "erp_status_rules" SET
