@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeftRight,
+  CheckCircle2,
   Mail,
   Phone,
   RefreshCw,
@@ -1628,11 +1629,12 @@ export function LeadDashboardView() {
                             {lead.status === "QUALIFIED" && (
                               <button
                                 type="button"
-                                disabled={busyId === lead.id}
-                                onClick={() => void handleUpdateStatus(lead.id, "BOOKED")}
-                                className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg bg-[#059669] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
+                                onClick={() => void openLeadDetail(lead.id)}
+                                title="Lead is qualified — click to view details"
+                                className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-1 text-[11px] font-semibold text-[#059669] hover:bg-[#D1FAE5]"
                               >
-                                Booked
+                                <CheckCircle2 className="h-3 w-3" />
+                                Qualified
                               </button>
                             )}
                             {(lead.erpSyncStatus === "FAILED" ||
