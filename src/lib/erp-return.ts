@@ -5,6 +5,11 @@ import { normalizePhone } from "@/lib/normalize";
 import { enqueueCapiSync } from "@/lib/queues";
 import { pingRedisOnce } from "@/lib/redis";
 import { deliverCapiEventForLead } from "@/lib/capi-sync";
+import {
+  isValidLeadStage,
+  type LeadStageValue,
+  stageToMacroStatus,
+} from "@/lib/lead-stage";
 import { logger } from "@/lib/logger";
 
 export const CAPI_PAUSE_SETTING_KEY = "capi_auto_push_paused";
@@ -12,30 +17,53 @@ export const ERP_WEBHOOK_KEY_SETTING_KEY = "erp_webhook_require_key";
 export type ErpRuleType = "STATUS" | "ANALYSIS_PARAMETER";
 
 const STATUS_ALIASES: Record<string, string[]> = {
-  "sent to inquiry": [
-    "sent to inquiry",
-    "send to enquiry",
-    "send to inquiry",
-    "sent to enquiry",
-    "send to inquriy",
-  ],
+  draft: ["draft", "new lead"],
+  interested: ["interested"],
+  "not interested": ["ni", "not interested"],
   "site visit schedule": [
+    "svs",
+    "sbs",
     "site visit schedule",
     "site visit scheduled",
     "site schedule visit",
   ],
+  "site visit pending": ["svp", "site visit pending"],
   "site visit cancel": [
+    "svc",
     "site visit cancel",
     "site visit cancelled",
     "site visit canceled",
   ],
+  "sent to inquiry": [
+    "ste",
+    "site enquiry",
+    "sent to inquiry",
+    "send to enquiry",
+    "send to inquiry",
+    "sent to enquiry",
+    "site visit done",
+  ],
+  booked: ["booked", "converted", "won"],
 };
 
 const PARAM_ALIASES: Record<string, string[]> = {
-  "1st rnr": ["1st rnr", "rnr 1", "rnr1"],
+  "1st rnr": ["rnr", "1st rnr", "rnr 1", "rnr1"],
   "2nd rnr": ["2nd rnr", "rnr 2", "rnr2"],
   "3rd rnr": ["3rd rnr", "rnr 3", "rnr3"],
-  "site visit schedule": ["site visit schedule", "site visit scheduled", "site schedule visit"],
+  "price mismatch": ["pm", "price mismatch", "property mismatch"],
+  "location mismatch": ["lm", "location mismatch"],
+  "junk lead": ["junk", "junk lead"],
+  "booked in other gpp project": [
+    "booked in other gpp project",
+    "booked in other project",
+  ],
+  "site visit schedule": [
+    "svs",
+    "sbs",
+    "site visit schedule",
+    "site visit scheduled",
+    "site schedule visit",
+  ],
   "inventory issue": ["inventory issue", "inventory mismatch"],
 };
 
@@ -99,6 +127,14 @@ export async function ensureErpStatusRuleColumns(): Promise<void> {
     await prisma.$executeRawUnsafe(`
       ALTER TABLE "erp_status_rules"
       ADD COLUMN IF NOT EXISTS "checkAnalysisParam" BOOLEAN NOT NULL DEFAULT false;
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "erp_status_rules"
+      ADD COLUMN IF NOT EXISTS "leadStage" TEXT;
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "leads"
+      ADD COLUMN IF NOT EXISTS "leadStage" TEXT;
     `);
     await prisma.$executeRawUnsafe(`
       ALTER TABLE "erp_status_rules"
@@ -242,24 +278,24 @@ export async function ensureErpStatusRuleColumns(): Promise<void> {
           ruleType: "STATUS",
           checkAnalysisParam: false,
           crmStage: "QUALIFIED",
-          metaQualify: true,
-          projectQualify: false,
+          metaQualify: false,
+          projectQualify: true,
           isJunk: false,
           sendToCapi: true,
           capiEventName: "QualifiedLead",
-          description: "Direct Status: Site Visit Pending — Meta Qualify only (not Project Qualify)",
+          description: "Direct Status: Site Visit Pending (SVP) — Project Qualified",
         },
         {
           erpStatus: "Site Visit Cancel",
           ruleType: "STATUS",
           checkAnalysisParam: false,
           crmStage: "QUALIFIED",
-          metaQualify: true,
-          projectQualify: false,
+          metaQualify: false,
+          projectQualify: true,
           isJunk: false,
           sendToCapi: true,
           capiEventName: "QualifiedLead",
-          description: "Direct Status: Site Visit Cancel — Meta Qualify only (not Project Qualify)",
+          description: "Direct Status: Site Visit Cancelled (SVC) — Project Qualified",
         },
         {
           erpStatus: "Not Interested",
@@ -394,6 +430,187 @@ export async function ensureErpStatusRuleColumns(): Promise<void> {
         });
       }
 
+      // Enforce 8-status configuration (SVS/SVP/SVC -> PQ, STE -> Site Visited, Booked -> Booked) on rule table only
+      const migrationKeyV5 = "erp_rules_8_stage_v5";
+      const existingV5 = await prisma.appSetting.findUnique({
+        where: { key: migrationKeyV5 },
+      });
+      if (!existingV5) {
+        await prisma.$executeRawUnsafe(`
+          INSERT INTO "erp_status_rules" (
+            "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage", "leadStage",
+            "metaQualify", "projectQualify", "isJunk", "sendToCapi",
+            "capiEventName", "description", "isActive", "createdAt", "updatedAt"
+          )
+          VALUES (
+            'c8stgsiteenquiry00001', 'Site Enquiry', 'STATUS', false, 'CONVERTED'::"LeadStatus", 'SITE_VISITED',
+            false, true, false, true,
+            'Purchase', 'Direct Status: STE (Site Enquiry) — Site Visited (Meta Push Yes)', true, NOW(), NOW()
+          )
+          ON CONFLICT ("erpStatus", "ruleType") DO UPDATE SET
+            "checkAnalysisParam" = false,
+            "crmStage" = 'CONVERTED'::"LeadStatus",
+            "leadStage" = 'SITE_VISITED',
+            "projectQualify" = true,
+            "metaQualify" = false,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'Purchase',
+            "updatedAt" = NOW();
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET "leadStage" = 'DRAFT', "crmStage" = 'RAW'::"LeadStatus", "sendToCapi" = false, "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS' AND LOWER("erpStatus") IN ('draft', 'new lead');
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET "leadStage" = 'IN_PROGRESS', "checkAnalysisParam" = true, "crmStage" = 'RAW'::"LeadStatus", "sendToCapi" = false, "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS' AND LOWER("erpStatus") IN ('interested', 'follow up');
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET "leadStage" = 'NOT_INTERESTED', "checkAnalysisParam" = true, "crmStage" = 'DISQUALIFIED'::"LeadStatus", "sendToCapi" = false, "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS' AND LOWER("erpStatus") IN ('not interested', 'ni');
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "checkAnalysisParam" = false,
+            "crmStage" = 'QUALIFIED'::"LeadStatus",
+            "leadStage" = 'PROJECT_QUALIFIED',
+            "metaQualify" = false,
+            "projectQualify" = true,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'QualifiedLead',
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS'
+            AND LOWER("erpStatus") IN (
+              'svs', 'sbs', 'svp', 'svc',
+              'site visit schedule', 'site visit scheduled',
+              'site visit pending', 'site visit cancel', 'site visit cancelled'
+            );
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "checkAnalysisParam" = false,
+            "crmStage" = 'CONVERTED'::"LeadStatus",
+            "leadStage" = 'SITE_VISITED',
+            "metaQualify" = false,
+            "projectQualify" = true,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'Purchase',
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS'
+            AND LOWER("erpStatus") IN ('ste', 'site enquiry', 'sent to inquiry', 'send to enquiry', 'site visit done');
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "checkAnalysisParam" = false,
+            "crmStage" = 'CONVERTED'::"LeadStatus",
+            "leadStage" = 'BOOKED',
+            "metaQualify" = false,
+            "projectQualify" = true,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'Purchase',
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS'
+            AND LOWER("erpStatus") IN ('booked', 'converted', 'won');
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "leadStage" = CASE
+              WHEN "isJunk" = true OR "crmStage" = 'DISQUALIFIED'::"LeadStatus" THEN 'JUNK'
+              WHEN "crmStage" = 'CONVERTED'::"LeadStatus" THEN 'SITE_VISITED'
+              WHEN "metaQualify" = true THEN 'META_QUALIFIED'
+              WHEN "projectQualify" = true OR "crmStage" = 'QUALIFIED'::"LeadStatus" THEN 'PROJECT_QUALIFIED'
+              ELSE 'IN_PROGRESS'
+            END,
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'ANALYSIS_PARAMETER' AND "leadStage" IS NULL;
+        `);
+        await prisma.appSetting.upsert({
+          where: { key: migrationKeyV5 },
+          create: { key: migrationKeyV5, value: "true" },
+          update: { value: "true" },
+        });
+      }
+
+      const migrationKeyV6 = "erp_rules_8_stage_v6";
+      const existingV6 = await prisma.appSetting.findUnique({
+        where: { key: migrationKeyV6 },
+      });
+      if (!existingV6) {
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "checkAnalysisParam" = false,
+            "crmStage" = 'QUALIFIED'::"LeadStatus",
+            "leadStage" = 'PROJECT_QUALIFIED',
+            "metaQualify" = false,
+            "projectQualify" = true,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'QualifiedLead',
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS'
+            AND LOWER("erpStatus") IN (
+              'svs', 'sbs', 'svp', 'svc',
+              'site visit schedule', 'site visit scheduled',
+              'site visit pending', 'site visit cancel', 'site visit cancelled'
+            );
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "checkAnalysisParam" = false,
+            "crmStage" = 'CONVERTED'::"LeadStatus",
+            "leadStage" = 'SITE_VISITED',
+            "metaQualify" = false,
+            "projectQualify" = true,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'Purchase',
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS'
+            AND LOWER("erpStatus") IN ('ste', 'site enquiry', 'sent to inquiry', 'send to enquiry', 'site visit done');
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "checkAnalysisParam" = false,
+            "crmStage" = 'CONVERTED'::"LeadStatus",
+            "leadStage" = 'BOOKED',
+            "metaQualify" = false,
+            "projectQualify" = true,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'Purchase',
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'STATUS'
+            AND LOWER("erpStatus") IN ('booked', 'converted', 'won');
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "erp_status_rules" SET
+            "crmStage" = 'QUALIFIED'::"LeadStatus",
+            "leadStage" = 'META_QUALIFIED',
+            "metaQualify" = true,
+            "projectQualify" = false,
+            "isJunk" = false,
+            "sendToCapi" = true,
+            "capiEventName" = 'QualifiedLead',
+            "updatedAt" = NOW()
+          WHERE "ruleType" = 'ANALYSIS_PARAMETER'
+            AND LOWER("erpStatus") IN (
+              'pm', 'lm', 'price mismatch', 'location mismatch', 'property mismatch',
+              'inventory issue', 'inventory mismatch',
+              'booked in other gpp project', 'booked in other project',
+              'cross pitched to other gpp project'
+            );
+        `);
+        await prisma.appSetting.upsert({
+          where: { key: migrationKeyV6 },
+          create: { key: migrationKeyV6, value: "true" },
+          update: { value: "true" },
+        });
+      }
+
     erpRulesMigrated = true;
   } catch {
     // Allow callers to surface DB connectivity issues cleanly
@@ -446,12 +663,42 @@ export interface IncomingErpReturnPayload {
   rawPayload?: unknown;
 }
 
+export function resolveRuleLeadStage(rule: {
+  leadStage?: string | null;
+  crmStage: LeadStatus;
+  metaQualify: boolean;
+  projectQualify: boolean;
+  isJunk: boolean;
+  erpStatus?: string;
+}): LeadStageValue {
+  if (isValidLeadStage(rule.leadStage)) {
+    return rule.leadStage;
+  }
+  if (rule.isJunk) return "JUNK";
+  if (rule.crmStage === "DISQUALIFIED") return "NOT_INTERESTED";
+  if (rule.crmStage === "CONVERTED") {
+    const lower = (rule.erpStatus ?? "").trim().toLowerCase();
+    return lower === "booked" || lower === "won" || lower === "converted"
+      ? "BOOKED"
+      : "SITE_VISITED";
+  }
+  if (rule.crmStage === "QUALIFIED" || rule.metaQualify || rule.projectQualify) {
+    return rule.projectQualify ? "PROJECT_QUALIFIED" : "META_QUALIFIED";
+  }
+  const lower = (rule.erpStatus ?? "").trim().toLowerCase();
+  return lower === "draft" || lower === "new lead" ? "DRAFT" : "IN_PROGRESS";
+}
+
 export function deriveCrmStageFromFlags(input: {
   metaQualify: boolean;
   projectQualify: boolean;
   isJunk: boolean;
+  leadStage?: string | null;
   currentStage?: LeadStatus;
 }): LeadStatus {
+  if (isValidLeadStage(input.leadStage)) {
+    return stageToMacroStatus(input.leadStage);
+  }
   if (input.isJunk) return "DISQUALIFIED";
   if (input.currentStage === "CONVERTED" && (input.metaQualify || input.projectQualify)) {
     return "CONVERTED";
@@ -1002,6 +1249,13 @@ export async function ensureDefaultErpStatusRules() {
       ruleType: r.ruleType,
       checkAnalysisParam: Boolean(r.checkAnalysisParam),
       crmStage: r.crmStage,
+      leadStage: resolveRuleLeadStage({
+        crmStage: r.crmStage,
+        metaQualify: r.metaQualify ?? defaults.metaQualify,
+        projectQualify: r.projectQualify ?? defaults.projectQualify,
+        isJunk: r.isJunk ?? defaults.isJunk,
+        erpStatus: r.erpStatus,
+      }),
       metaQualify: r.metaQualify ?? defaults.metaQualify,
       projectQualify: r.projectQualify ?? defaults.projectQualify,
       isJunk: r.isJunk ?? defaults.isJunk,
@@ -1017,13 +1271,13 @@ export async function ensureDefaultErpStatusRules() {
     const newId = `c${randomUUID().replace(/-/g, "").slice(0, 24)}`;
     await prisma.$executeRaw`
       INSERT INTO "erp_status_rules" (
-        "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+        "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage", "leadStage",
         "metaQualify", "projectQualify", "isJunk", "sendToCapi",
         "capiEventName", "description", "isActive", "createdAt", "updatedAt"
       )
       VALUES (
         ${newId}, ${item.erpStatus}, ${item.ruleType}, ${item.checkAnalysisParam},
-        ${item.crmStage}::"LeadStatus", ${item.metaQualify}, ${item.projectQualify},
+        ${item.crmStage}::"LeadStatus", ${item.leadStage}, ${item.metaQualify}, ${item.projectQualify},
         ${item.isJunk}, ${item.sendToCapi}, ${item.capiEventName}, ${item.description},
         true, NOW(), NOW()
       )
@@ -1038,6 +1292,7 @@ export type ErpStatusRuleWithFlags = {
   ruleType: ErpRuleType;
   checkAnalysisParam: boolean;
   crmStage: LeadStatus;
+  leadStage: LeadStageValue;
   metaQualify: boolean;
   projectQualify: boolean;
   isJunk: boolean;
@@ -1055,21 +1310,36 @@ export type ErpStatusRuleWithFlags = {
  */
 export async function listErpStatusRulesWithFlags(): Promise<ErpStatusRuleWithFlags[]> {
   await ensureErpStatusRuleColumns();
-  const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
-    SELECT "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+  const rows = await prisma.$queryRaw<
+    Array<Omit<ErpStatusRuleWithFlags, "leadStage"> & { leadStage: string | null }>
+  >`
+    SELECT "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage", "leadStage",
            "metaQualify", "projectQualify", "isJunk", "sendToCapi",
            "capiEventName", "description", "isActive", "createdAt", "updatedAt"
     FROM "erp_status_rules"
     ORDER BY "ruleType" DESC, "sendToCapi" DESC, "erpStatus" ASC
   `;
-  return rows.map((r) => ({
-    ...r,
-    ruleType: r.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
-    checkAnalysisParam: Boolean(r.checkAnalysisParam),
-    metaQualify: Boolean(r.metaQualify),
-    projectQualify: Boolean(r.projectQualify),
-    isJunk: Boolean(r.isJunk),
-  }));
+  return rows.map((r) => {
+    const metaQualify = Boolean(r.metaQualify);
+    const projectQualify = Boolean(r.projectQualify);
+    const isJunk = Boolean(r.isJunk);
+    return {
+      ...r,
+      ruleType: r.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
+      checkAnalysisParam: Boolean(r.checkAnalysisParam),
+      metaQualify,
+      projectQualify,
+      isJunk,
+      leadStage: resolveRuleLeadStage({
+        leadStage: r.leadStage,
+        crmStage: r.crmStage,
+        metaQualify,
+        projectQualify,
+        isJunk,
+        erpStatus: r.erpStatus,
+      }),
+    };
+  });
 }
 
 /**
@@ -1081,6 +1351,7 @@ export async function saveErpStatusRuleSafe(input: {
   ruleType?: ErpRuleType;
   checkAnalysisParam?: boolean;
   crmStage: LeadStatus;
+  leadStage?: LeadStageValue;
   metaQualify: boolean;
   projectQualify: boolean;
   isJunk: boolean;
@@ -1092,32 +1363,69 @@ export async function saveErpStatusRuleSafe(input: {
   await ensureErpStatusRuleColumns();
   const ruleType: ErpRuleType = input.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER";
   const checkAnalysisParam = ruleType === "STATUS" ? Boolean(input.checkAnalysisParam) : false;
-  const isJunk = checkAnalysisParam ? false : Boolean(input.isJunk);
-  const projectQualify = checkAnalysisParam || isJunk ? false : Boolean(input.projectQualify);
-  // Single-checkbox UX: Project Qualify leaves Meta Qualify empty on dashboard while still pushing to CAPI automatically
-  const metaQualify =
-    checkAnalysisParam || isJunk || projectQualify ? false : Boolean(input.metaQualify);
-  const sendToCapi = !checkAnalysisParam && !isJunk && (metaQualify || projectQualify);
-  const crmStage: LeadStatus = checkAnalysisParam
-    ? input.erpStatus.trim().toLowerCase() === "not interested"
-      ? "DISQUALIFIED"
-      : "RAW"
-    : isJunk
+
+  let leadStage: LeadStageValue;
+  let crmStage: LeadStatus;
+  let metaQualify: boolean;
+  let projectQualify: boolean;
+  let isJunk: boolean;
+  let sendToCapi: boolean;
+
+  if (checkAnalysisParam) {
+    const lowerStatus = input.erpStatus.trim().toLowerCase();
+    const isNotInt = lowerStatus === "not interested" || lowerStatus === "ni";
+    leadStage = isNotInt ? "NOT_INTERESTED" : "IN_PROGRESS";
+    crmStage = isNotInt ? "DISQUALIFIED" : "RAW";
+    metaQualify = false;
+    projectQualify = false;
+    isJunk = false;
+    sendToCapi = false;
+  } else if (input.leadStage && isValidLeadStage(input.leadStage)) {
+    leadStage = input.leadStage;
+    crmStage = stageToMacroStatus(leadStage);
+    metaQualify = leadStage === "META_QUALIFIED";
+    projectQualify =
+      leadStage === "PROJECT_QUALIFIED" ||
+      leadStage === "SITE_VISITED" ||
+      leadStage === "BOOKED";
+    isJunk = leadStage === "JUNK";
+    sendToCapi =
+      leadStage === "META_QUALIFIED" ||
+      leadStage === "PROJECT_QUALIFIED" ||
+      leadStage === "SITE_VISITED" ||
+      leadStage === "BOOKED";
+  } else {
+    isJunk = Boolean(input.isJunk);
+    projectQualify = isJunk ? false : Boolean(input.projectQualify);
+    metaQualify = isJunk || projectQualify ? false : Boolean(input.metaQualify);
+    sendToCapi = !isJunk && (metaQualify || projectQualify);
+    crmStage = isJunk
       ? "DISQUALIFIED"
       : metaQualify || projectQualify
         ? input.crmStage === "CONVERTED"
           ? "CONVERTED"
           : "QUALIFIED"
         : "RAW";
+    leadStage = resolveRuleLeadStage({
+      crmStage,
+      metaQualify,
+      projectQualify,
+      isJunk,
+      erpStatus: input.erpStatus,
+    });
+  }
 
   if (input.id) {
-    const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
+    const rows = await prisma.$queryRaw<
+      Array<Omit<ErpStatusRuleWithFlags, "leadStage"> & { leadStage: string | null }>
+    >`
       UPDATE "erp_status_rules"
       SET
         "erpStatus" = ${input.erpStatus},
         "ruleType" = ${ruleType},
         "checkAnalysisParam" = ${checkAnalysisParam},
         "crmStage" = ${crmStage}::"LeadStatus",
+        "leadStage" = ${leadStage},
         "metaQualify" = ${metaQualify},
         "projectQualify" = ${projectQualify},
         "isJunk" = ${isJunk},
@@ -1127,7 +1435,7 @@ export async function saveErpStatusRuleSafe(input: {
         "isActive" = ${input.isActive},
         "updatedAt" = NOW()
       WHERE "id" = ${input.id}
-      RETURNING "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+      RETURNING "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage", "leadStage",
                 "metaQualify", "projectQualify", "isJunk", "sendToCapi",
                 "capiEventName", "description", "isActive", "createdAt", "updatedAt"
     `;
@@ -1136,27 +1444,38 @@ export async function saveErpStatusRuleSafe(input: {
         ...rows[0],
         ruleType: rows[0].ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
         checkAnalysisParam: Boolean(rows[0].checkAnalysisParam),
+        leadStage: resolveRuleLeadStage({
+          leadStage: rows[0].leadStage,
+          crmStage: rows[0].crmStage,
+          metaQualify: Boolean(rows[0].metaQualify),
+          projectQualify: Boolean(rows[0].projectQualify),
+          isJunk: Boolean(rows[0].isJunk),
+          erpStatus: rows[0].erpStatus,
+        }),
       };
     }
     throw new Error(`Rule id ${input.id} not found`);
   }
 
   const newId = `c${randomUUID().replace(/-/g, "").slice(0, 24)}`;
-  const rows = await prisma.$queryRaw<ErpStatusRuleWithFlags[]>`
+  const rows = await prisma.$queryRaw<
+    Array<Omit<ErpStatusRuleWithFlags, "leadStage"> & { leadStage: string | null }>
+  >`
     INSERT INTO "erp_status_rules" (
-      "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+      "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage", "leadStage",
       "metaQualify", "projectQualify", "isJunk", "sendToCapi",
       "capiEventName", "description", "isActive", "createdAt", "updatedAt"
     )
     VALUES (
       ${newId}, ${input.erpStatus}, ${ruleType}, ${checkAnalysisParam},
-      ${crmStage}::"LeadStatus", ${metaQualify}, ${projectQualify},
+      ${crmStage}::"LeadStatus", ${leadStage}, ${metaQualify}, ${projectQualify},
       ${isJunk}, ${sendToCapi}, ${input.capiEventName}, ${input.description},
       ${input.isActive}, NOW(), NOW()
     )
     ON CONFLICT ("erpStatus", "ruleType") DO UPDATE SET
       "checkAnalysisParam" = EXCLUDED."checkAnalysisParam",
       "crmStage" = EXCLUDED."crmStage",
+      "leadStage" = EXCLUDED."leadStage",
       "metaQualify" = EXCLUDED."metaQualify",
       "projectQualify" = EXCLUDED."projectQualify",
       "isJunk" = EXCLUDED."isJunk",
@@ -1165,7 +1484,7 @@ export async function saveErpStatusRuleSafe(input: {
       "description" = EXCLUDED."description",
       "isActive" = EXCLUDED."isActive",
       "updatedAt" = NOW()
-    RETURNING "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage",
+    RETURNING "id", "erpStatus", "ruleType", "checkAnalysisParam", "crmStage", "leadStage",
               "metaQualify", "projectQualify", "isJunk", "sendToCapi",
               "capiEventName", "description", "isActive", "createdAt", "updatedAt"
   `;
@@ -1174,6 +1493,14 @@ export async function saveErpStatusRuleSafe(input: {
       ...rows[0],
       ruleType: rows[0].ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
       checkAnalysisParam: Boolean(rows[0].checkAnalysisParam),
+      leadStage: resolveRuleLeadStage({
+        leadStage: rows[0].leadStage,
+        crmStage: rows[0].crmStage,
+        metaQualify: Boolean(rows[0].metaQualify),
+        projectQualify: Boolean(rows[0].projectQualify),
+        isJunk: Boolean(rows[0].isJunk),
+        erpStatus: rows[0].erpStatus,
+      }),
     };
   }
   throw new Error(`Failed to upsert ERP status rule "${input.erpStatus}"`);
@@ -1366,31 +1693,41 @@ export function resolveWinningErpRule(
   statusRule: ErpStatusRuleWithFlags | null,
   paramRule: ErpStatusRuleWithFlags | null
 ): ErpStatusRuleWithFlags | null {
+  // 1. Direct ERP Status without AP check (Draft, SVS/SVP/SVC -> PQ, STE -> Site Visited, Booked -> Booked)
   if (statusRule?.isActive && !statusRule.checkAnalysisParam) {
-    return statusRule;
+    return {
+      ...statusRule,
+      leadStage: resolveRuleLeadStage(statusRule),
+    };
   }
 
+  const statusIsNotInterested = Boolean(
+    statusRule?.isActive &&
+      statusRule.checkAnalysisParam &&
+      (resolveRuleLeadStage(statusRule) === "NOT_INTERESTED" ||
+        statusRule.crmStage === "DISQUALIFIED" ||
+        ["ni", "not interested"].includes(statusRule.erpStatus.trim().toLowerCase()))
+  );
+
+  // 2. Interested / NI checks Analysis Parameter (AP)
   if (paramRule?.isActive) {
-    if (
-      paramRule.isJunk ||
-      paramRule.crmStage === "DISQUALIFIED" ||
-      paramRule.metaQualify ||
-      paramRule.projectQualify ||
-      paramRule.crmStage === "QUALIFIED" ||
-      paramRule.crmStage === "CONVERTED"
-    ) {
-      return paramRule;
+    const paramStage = resolveRuleLeadStage(paramRule);
+
+    // AP explicitly qualifies for MQ, PQ, Site Visited, Booked, Junk, or NI
+    if (paramStage !== "IN_PROGRESS" && paramStage !== "DRAFT") {
+      return {
+        ...paramRule,
+        leadStage: paramStage,
+        crmStage: stageToMacroStatus(paramStage),
+      };
     }
 
-    // Parameter has none of the 3 checkboxes set (e.g. RNR1/2/3 or blank)
-    if (
-      statusRule?.isActive &&
-      statusRule.checkAnalysisParam &&
-      (statusRule.crmStage === "DISQUALIFIED" ||
-        statusRule.erpStatus.trim().toLowerCase() === "not interested")
-    ) {
+    // AP evaluates to In Progress (e.g. RNR):
+    // Rule Sheet Row 10 + Row 24: NI + In Progress AP => override Lead Status to NI (Not Interested)
+    if (statusIsNotInterested) {
       return {
-        ...statusRule,
+        ...statusRule!,
+        leadStage: "NOT_INTERESTED",
         crmStage: "DISQUALIFIED",
         sendToCapi: false,
       };
@@ -1398,28 +1735,42 @@ export function resolveWinningErpRule(
 
     return {
       ...paramRule,
+      leadStage: "IN_PROGRESS",
       crmStage: "RAW",
       sendToCapi: false,
     };
   }
 
+  // 3. AP is Empty
   if (statusRule?.isActive && statusRule.checkAnalysisParam) {
-    const isNotInt =
-      statusRule.crmStage === "DISQUALIFIED" ||
-      statusRule.erpStatus.trim().toLowerCase() === "not interested";
+    if (statusIsNotInterested) {
+      return {
+        ...statusRule,
+        leadStage: "NOT_INTERESTED",
+        crmStage: "DISQUALIFIED",
+        sendToCapi: false,
+      };
+    }
     return {
       ...statusRule,
-      crmStage: isNotInt ? "DISQUALIFIED" : "RAW",
+      leadStage: "IN_PROGRESS",
+      crmStage: "RAW",
       sendToCapi: false,
     };
   }
 
   const fallback = paramRule ?? statusRule;
   if (!fallback) return null;
+  const fallbackStage = resolveRuleLeadStage(fallback);
   return {
     ...fallback,
-    crmStage: "RAW",
-    sendToCapi: false,
+    leadStage: fallbackStage,
+    crmStage: stageToMacroStatus(fallbackStage),
+    sendToCapi:
+      fallbackStage === "META_QUALIFIED" ||
+      fallbackStage === "PROJECT_QUALIFIED" ||
+      fallbackStage === "SITE_VISITED" ||
+      fallbackStage === "BOOKED",
   };
 }
 
@@ -1481,18 +1832,24 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
 
   const lead = match.lead;
   const nextStage: LeadStatus = winningRule?.isActive ? winningRule.crmStage : lead.status;
+  const nextLeadStage: LeadStageValue = winningRule?.isActive
+    ? resolveRuleLeadStage(winningRule)
+    : isValidLeadStage(lead.leadStage)
+      ? lead.leadStage
+      : "DRAFT";
   const eligibleForCapi =
     Boolean(winningRule?.isActive && winningRule?.sendToCapi) &&
     (nextStage === "QUALIFIED" || nextStage === "CONVERTED");
 
-  const combinedErpLabel =
-    [cleanedStatus, cleanedParam].filter(Boolean).join(" • ") || lead.erpStatus || null;
+  // ERP Status stores the exact ERP Lead Status value (separate from Analysis Parameter)
+  const erpStatusDisplayValue = cleanedStatus || lead.erpStatus || null;
 
   // Avoid duplicate CAPI fire if lead already sent this exact stage/status
   const alreadySyncedSameStage =
     lead.capiSyncStatus === "SYNCED" &&
+    lead.leadStage === nextLeadStage &&
     lead.status === nextStage &&
-    lead.erpStatus?.toLowerCase() === (combinedErpLabel ?? "").toLowerCase();
+    (lead.erpStatus ?? "").toLowerCase() === (erpStatusDisplayValue ?? "").toLowerCase();
 
   const shouldAutoDispatchCapi = !capiAutoPaused && eligibleForCapi && !alreadySyncedSameStage;
 
@@ -1513,7 +1870,8 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
       where: { id: lead.id },
       data: {
         status: nextStage,
-        erpStatus: combinedErpLabel,
+        leadStage: nextLeadStage,
+        erpStatus: erpStatusDisplayValue,
         erpLeadStage: cleanedStatus ?? lead.erpLeadStage,
         erpAnalysisParam: cleanedParam ?? lead.erpAnalysisParam,
         erpProjectName: input.projectName?.trim() || lead.erpProjectName,
@@ -1541,7 +1899,6 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
         payload: {
           erpStatus: cleanedStatus,
           analysisParameter: cleanedParam,
-          combinedErpLabel,
           erpProjectName: input.projectName ?? null,
           erpSourceName: input.sourceName ?? null,
           erpName: input.name ?? null,
@@ -1549,6 +1906,7 @@ export async function processIncomingErpStatus(input: IncomingErpReturnPayload) 
           verificationStatus: match.verificationStatus,
           verificationNotes: match.verificationNotes,
           mappedStage: nextStage,
+          leadStage: nextLeadStage,
           sendToCapi: winningRule?.sendToCapi ?? false,
           capiAutoPaused,
           capiEventName: winningRule?.capiEventName ?? "QualifiedLead",

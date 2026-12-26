@@ -7,9 +7,28 @@ import { enqueueCapiSync } from "@/lib/queues";
 import { pingRedisOnce } from "@/lib/redis";
 import { deliverCapiEventForLead } from "@/lib/capi-sync";
 import { isCapiAutoPushPaused } from "@/lib/erp-return";
+import {
+  formatLeadStageLabel,
+  isCapiEligibleStage,
+  LEAD_STAGE_META_MAP,
+  type LeadStageValue,
+  stageToMacroStatus,
+} from "@/lib/lead-stage";
 
 const updateStatusSchema = z.object({
-  status: z.enum(["RAW", "QUALIFIED", "DISQUALIFIED", "CONVERTED"]),
+  status: z.enum(["RAW", "QUALIFIED", "DISQUALIFIED", "CONVERTED"]).optional(),
+  leadStage: z
+    .enum([
+      "DRAFT",
+      "IN_PROGRESS",
+      "META_QUALIFIED",
+      "PROJECT_QUALIFIED",
+      "JUNK",
+      "SITE_VISITED",
+      "BOOKED",
+      "NOT_INTERESTED",
+    ])
+    .optional(),
   conversionValue: z.number().nonnegative().optional(),
   currency: z.string().length(3).optional(),
   sendToCapi: z.boolean().optional(),
@@ -31,11 +50,32 @@ export async function PATCH(
     return NextResponse.json({ error: "Lead not found" }, { status: 404 });
   }
 
-  const nextStatus = parsed.data.status as LeadStatus;
+  let nextLeadStage: LeadStageValue;
+  let nextStatus: LeadStatus;
+
+  if (parsed.data.leadStage) {
+    nextLeadStage = parsed.data.leadStage;
+    nextStatus = stageToMacroStatus(nextLeadStage) as LeadStatus;
+  } else if (parsed.data.status) {
+    nextStatus = parsed.data.status as LeadStatus;
+    nextLeadStage =
+      nextStatus === "QUALIFIED"
+        ? "PROJECT_QUALIFIED"
+        : nextStatus === "CONVERTED"
+          ? "BOOKED"
+          : nextStatus === "DISQUALIFIED"
+            ? "NOT_INTERESTED"
+            : "IN_PROGRESS";
+  } else {
+    return NextResponse.json({ error: "status or leadStage is required" }, { status: 400 });
+  }
+
   const isProviderLead = (lead.platform ?? "").startsWith("PROVIDER:");
   const capiAutoPaused = await isCapiAutoPushPaused();
   const isCapiEligible =
-    !isProviderLead && (nextStatus === "QUALIFIED" || nextStatus === "CONVERTED");
+    !isProviderLead &&
+    isCapiEligibleStage(nextLeadStage) &&
+    (nextStatus === "QUALIFIED" || nextStatus === "CONVERTED");
   const shouldTriggerCapi =
     isCapiEligible && (parsed.data.sendToCapi === true || !capiAutoPaused);
 
@@ -44,6 +84,7 @@ export async function PATCH(
       where: { id: lead.id },
       data: {
         status: nextStatus,
+        leadStage: nextLeadStage,
         conversionValue: parsed.data.conversionValue ?? lead.conversionValue,
         currency: parsed.data.currency ?? lead.currency,
         capiSyncStatus: isCapiEligible
@@ -63,7 +104,10 @@ export async function PATCH(
         source: "DASHBOARD",
         payload: {
           previousStatus: lead.status,
+          previousLeadStage: lead.leadStage,
           newStatus: nextStatus,
+          newLeadStage: nextLeadStage,
+          label: formatLeadStageLabel(nextLeadStage),
           conversionValue: parsed.data.conversionValue ?? null,
         },
       },
@@ -79,6 +123,8 @@ export async function PATCH(
             leadId: lead.id,
             leadgenId: lead.leadgenId,
             status: nextStatus,
+            leadStage: nextLeadStage,
+            capiEventName: LEAD_STAGE_META_MAP[nextLeadStage].defaultCapiEvent,
           },
         },
       });

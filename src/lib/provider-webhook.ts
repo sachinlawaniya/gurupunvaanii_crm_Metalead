@@ -546,6 +546,7 @@ export async function processIncomingProviderLead(input: IncomingProviderLeadInp
       metaCreatedTime: parseOptionalProviderDate(input.receivedDateTime),
       ...(input.incomingStatus?.trim() ? { erpStatus: input.incomingStatus.trim() } : {}),
       status: "RAW",
+      leadStage: "DRAFT",
       erpSyncStatus: providerConfig.autoPushErp && (tenDigit || cleanEmail) ? "PENDING" : "SKIPPED",
       capiSyncStatus: "SKIPPED",
     },

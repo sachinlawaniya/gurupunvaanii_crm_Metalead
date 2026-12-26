@@ -14,7 +14,19 @@ const ruleSchema = z.object({
   erpStatus: z.string().min(1).max(120),
   ruleType: z.enum(["STATUS", "ANALYSIS_PARAMETER"]).default("ANALYSIS_PARAMETER"),
   checkAnalysisParam: z.boolean().default(false),
-  crmStage: z.enum(["RAW", "QUALIFIED", "CONVERTED", "DISQUALIFIED"]),
+  crmStage: z.enum(["RAW", "QUALIFIED", "CONVERTED", "DISQUALIFIED"]).default("RAW"),
+  leadStage: z
+    .enum([
+      "DRAFT",
+      "IN_PROGRESS",
+      "META_QUALIFIED",
+      "PROJECT_QUALIFIED",
+      "JUNK",
+      "SITE_VISITED",
+      "BOOKED",
+      "NOT_INTERESTED",
+    ])
+    .optional(),
   metaQualify: z.boolean().default(false),
   projectQualify: z.boolean().default(false),
   isJunk: z.boolean().default(false),
@@ -41,12 +53,21 @@ export async function POST(request: NextRequest) {
   const cleanedStatus = data.erpStatus.trim();
   const isCheckParamMode = data.ruleType === "STATUS" && data.checkAnalysisParam;
   const isNotInterestedCheck =
-    isCheckParamMode && cleanedStatus.toLowerCase() === "not interested";
-  const effectiveJunk = !isCheckParamMode && data.isJunk;
-  const effectiveProjectQualify = !isCheckParamMode && !effectiveJunk && data.projectQualify;
-  // Single-checkbox rule: Project Qualify leaves Meta Qualify empty on dashboard while still auto-pushing to Meta CAPI
+    isCheckParamMode &&
+    ["not interested", "ni"].includes(cleanedStatus.toLowerCase());
+  const effectiveJunk = !isCheckParamMode && (data.isJunk || data.leadStage === "JUNK");
+  const effectiveProjectQualify =
+    !isCheckParamMode &&
+    !effectiveJunk &&
+    (data.projectQualify ||
+      data.leadStage === "PROJECT_QUALIFIED" ||
+      data.leadStage === "SITE_VISITED" ||
+      data.leadStage === "BOOKED");
   const effectiveMetaQualify =
-    !isCheckParamMode && !effectiveJunk && !effectiveProjectQualify && data.metaQualify;
+    !isCheckParamMode &&
+    !effectiveJunk &&
+    !effectiveProjectQualify &&
+    (data.metaQualify || data.leadStage === "META_QUALIFIED");
   const resolvedStage = isCheckParamMode
     ? isNotInterestedCheck
       ? "DISQUALIFIED"
@@ -55,6 +76,7 @@ export async function POST(request: NextRequest) {
         metaQualify: effectiveMetaQualify,
         projectQualify: effectiveProjectQualify,
         isJunk: effectiveJunk,
+        leadStage: data.leadStage,
         currentStage: data.crmStage,
       });
   const resolvedSendToCapi =
@@ -67,6 +89,11 @@ export async function POST(request: NextRequest) {
       ruleType: data.ruleType,
       checkAnalysisParam: isCheckParamMode,
       crmStage: resolvedStage,
+      leadStage: isCheckParamMode
+        ? isNotInterestedCheck
+          ? "NOT_INTERESTED"
+          : "IN_PROGRESS"
+        : data.leadStage,
       metaQualify: effectiveMetaQualify,
       projectQualify: effectiveProjectQualify,
       isJunk: effectiveJunk,

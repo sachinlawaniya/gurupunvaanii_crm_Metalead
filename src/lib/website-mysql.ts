@@ -4,8 +4,10 @@ import { prisma } from "@/lib/db";
 import {
   findErpRuleInList,
   listErpStatusRulesWithFlags,
+  resolveRuleLeadStage,
   resolveWinningErpRule,
 } from "@/lib/erp-return";
+import type { LeadStageValue } from "@/lib/lead-stage";
 import { logger } from "@/lib/logger";
 import { normalizePhone } from "@/lib/normalize";
 
@@ -65,6 +67,7 @@ export interface NormalizedWebsiteLead {
   customFields: Record<string, string> | null;
   rawFieldData: Array<{ name: string; values: string[] }>;
   status: "RAW" | "QUALIFIED" | "DISQUALIFIED" | "CONVERTED";
+  leadStage: LeadStageValue;
   erpLeadId: string | null;
   erpStatus: string | null;
   erpLeadStage: string | null;
@@ -251,6 +254,7 @@ function mapWebsiteRow(row: RawWebsiteLeadRow): NormalizedWebsiteLead {
     customFields,
     rawFieldData: [],
     status: "RAW",
+    leadStage: "DRAFT",
     erpLeadId: Number(row.reconciled_in_erp) === 1 ? `WEB-ERP-${row.id}` : null,
     erpStatus: row.otp_status === "verified" ? "OTP Verified" : "Website Lead",
     erpLeadStage: row.api_source || null,
@@ -424,7 +428,7 @@ export async function overlayErpStatusOnWebsiteLeads(
       erpStatus: string | null;
       analysisParam: string | null;
       stage: NormalizedWebsiteLead["status"];
-      combinedLabel: string;
+      leadStage: LeadStageValue;
     };
 
     const entriesByMobile = new Map<string, ParsedErpEntry[]>();
@@ -454,7 +458,9 @@ export async function overlayErpStatusOnWebsiteLeads(
         : null;
       const winning = resolveWinningErpRule(statusRule, paramRule);
       const stage = (winning?.isActive ? winning.crmStage : "RAW") as NormalizedWebsiteLead["status"];
-      const combinedLabel = [erpStatusStr, paramStr].filter(Boolean).join(" • ");
+      const leadStage: LeadStageValue = winning?.isActive
+        ? resolveRuleLeadStage(winning)
+        : "DRAFT";
 
       const list = entriesByMobile.get(tenDigit) ?? [];
       list.push({
@@ -464,7 +470,7 @@ export async function overlayErpStatusOnWebsiteLeads(
         erpStatus: erpStatusStr,
         analysisParam: paramStr,
         stage,
-        combinedLabel,
+        leadStage,
       });
       entriesByMobile.set(tenDigit, list);
     }
@@ -482,7 +488,8 @@ export async function overlayErpStatusOnWebsiteLeads(
       return {
         ...lead,
         status: best.stage,
-        erpStatus: best.combinedLabel || lead.erpStatus,
+        leadStage: best.leadStage,
+        erpStatus: best.erpStatus || lead.erpStatus,
         erpLeadStage: best.erpStatus ?? lead.erpLeadStage,
         erpAnalysisParam: best.analysisParam ?? lead.erpAnalysisParam,
       };

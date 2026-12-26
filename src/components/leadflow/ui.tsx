@@ -11,8 +11,27 @@ import {
   X,
 } from "lucide-react";
 
+import {
+  formatLeadStageLabel,
+  isCapiEligibleStage,
+  LEAD_STAGE_LIST,
+  LEAD_STAGE_META_MAP,
+  type LeadStageValue,
+  resolveDisplayLeadStage,
+  stageToMacroStatus,
+} from "@/lib/lead-stage";
+
 export type LeadStatusValue = "RAW" | "QUALIFIED" | "DISQUALIFIED" | "CONVERTED";
 export type SyncStatusValue = "PENDING" | "SYNCED" | "FAILED" | "SKIPPED";
+export {
+  formatLeadStageLabel,
+  isCapiEligibleStage,
+  LEAD_STAGE_LIST,
+  LEAD_STAGE_META_MAP,
+  resolveDisplayLeadStage,
+  stageToMacroStatus,
+};
+export type { LeadStageValue };
 
 export function LeadFlowMark({ className = "h-8 w-8" }: { className?: string }) {
   return (
@@ -243,22 +262,36 @@ export function SyncStatusBadge({
 }
 
 export function formatLeadStatusLabel(status: LeadStatusValue): string {
-  return status === "RAW" ? "IN PROGRESS" : status;
+  return status === "RAW" ? "In Progress" : status;
 }
 
-export function LeadStatusBadge({ status }: { status: LeadStatusValue }) {
-  const styles: Record<LeadStatusValue, string> = {
-    RAW: "border-[#F0CFA3] bg-[#FFF5E8] text-[#B8660C]",
-    QUALIFIED: "border-[#D97D16]/40 bg-[#FFF5E8] text-[#D97D16]",
-    DISQUALIFIED: "border-[#E5E0D5] bg-[#F9F8F6] text-[#666A6E]",
-    CONVERTED: "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]",
-  };
+export function LeadStatusBadge({
+  status,
+  leadStage,
+  erpStatus,
+  erpLeadStage,
+  erpAnalysisParam,
+}: {
+  status: LeadStatusValue;
+  leadStage?: string | null;
+  erpStatus?: string | null;
+  erpLeadStage?: string | null;
+  erpAnalysisParam?: string | null;
+}) {
+  const stage = resolveDisplayLeadStage({
+    status,
+    leadStage,
+    erpStatus,
+    erpLeadStage,
+    erpAnalysisParam,
+  });
+  const meta = LEAD_STAGE_META_MAP[stage];
 
   return (
     <span
-      className={`inline-flex whitespace-nowrap items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${styles[status]}`}
+      className={`inline-flex whitespace-nowrap items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
     >
-      {formatLeadStatusLabel(status)}
+      {meta.label}
     </span>
   );
 }

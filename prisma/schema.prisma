@@ -176,6 +176,7 @@ model Lead {
   rawFieldData     Json
   metaCreatedTime  DateTime?
   status                LeadStatus  @default(RAW)
+  leadStage             String?
   erpLeadId             String?
   erpStatus             String?
   erpLeadStage          String?
@@ -261,6 +262,7 @@ model ErpStatusRule {
   ruleType           String     @default("ANALYSIS_PARAMETER")
   checkAnalysisParam Boolean    @default(false)
   crmStage           LeadStatus @default(RAW)
+  leadStage          String?
   metaQualify        Boolean    @default(false)
   projectQualify     Boolean    @default(false)
   isJunk             Boolean    @default(false)

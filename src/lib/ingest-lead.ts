@@ -171,6 +171,7 @@ export async function ingestSingleLead(
           rawFieldData: (leadDetails.field_data ?? []) as unknown as Prisma.InputJsonValue,
           metaCreatedTime: leadDetails.created_time ? new Date(leadDetails.created_time) : null,
           status: "RAW",
+          leadStage: "DRAFT",
           erpSyncStatus: shouldSyncErp ? "PENDING" : "SKIPPED",
           capiSyncStatus: "PENDING",
           connectionId: ownerConnectionId,

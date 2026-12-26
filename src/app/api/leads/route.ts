@@ -6,6 +6,11 @@ import { getOrSetCache } from "@/lib/cache";
 import { ensureCrossPitchTables } from "@/lib/cross-pitch";
 import { sweepAutoCrossPitchWebsiteLeads } from "@/lib/auto-cross-pitch";
 import {
+  isValidLeadStage,
+  resolveDisplayLeadStage,
+  stageToMacroStatus,
+} from "@/lib/lead-stage";
+import {
   formatProviderDisplayName,
   listProviderConfigs,
 } from "@/lib/provider-webhook";
@@ -60,7 +65,7 @@ async function computeLeadsGetPayload(
   sessionConnectionId: string | null
 ) {
   const search = searchParams.get("search")?.trim() ?? "";
-  const status = searchParams.get("status") as LeadStatus | "" | null;
+  const statusParam = searchParams.get("status")?.trim() ?? "";
   const erpSyncStatus = searchParams.get("erpSyncStatus") as SyncStatus | "" | null;
   const capiSyncStatus = searchParams.get("capiSyncStatus") as SyncStatus | "" | null;
   const projectName = searchParams.get("projectName")?.trim() ?? "";
@@ -136,7 +141,39 @@ async function computeLeadsGetPayload(
   if (crmConnectionFilter) {
     andFilters.push(crmConnectionFilter);
   }
-  if (status) where.status = status;
+  if (statusParam) {
+    if (isValidLeadStage(statusParam)) {
+      if (statusParam === "DRAFT") {
+        andFilters.push({
+          OR: [
+            { leadStage: "DRAFT" },
+            { leadStage: null, status: "RAW", erpStatus: null },
+          ],
+        });
+      } else if (statusParam === "IN_PROGRESS") {
+        andFilters.push({
+          OR: [
+            { leadStage: "IN_PROGRESS" },
+            { leadStage: null, status: "RAW", erpStatus: { not: null } },
+          ],
+        });
+      } else {
+        andFilters.push({
+          OR: [
+            { leadStage: statusParam },
+            { leadStage: null, status: stageToMacroStatus(statusParam) },
+          ],
+        });
+      }
+    } else if (
+      statusParam === "RAW" ||
+      statusParam === "QUALIFIED" ||
+      statusParam === "DISQUALIFIED" ||
+      statusParam === "CONVERTED"
+    ) {
+      where.status = statusParam as LeadStatus;
+    }
+  }
   if (erpSyncStatus) where.erpSyncStatus = erpSyncStatus;
   if (capiSyncStatus) where.capiSyncStatus = capiSyncStatus;
   if (formId) where.formId = formId === "unattributed" ? null : formId;
@@ -467,7 +504,13 @@ async function computeLeadsGetPayload(
   const searchLower = search.toLowerCase();
   const filteredWebsiteLeads: NormalizedWebsiteLead[] = includeWebsiteLeads
     ? websiteScopedByPlatform.filter((w) => {
-        if (status && w.status !== status) return false;
+        if (statusParam) {
+          if (isValidLeadStage(statusParam)) {
+            if (resolveDisplayLeadStage(w) !== statusParam) return false;
+          } else if (w.status !== statusParam) {
+            return false;
+          }
+        }
         if (erpSyncStatus && w.erpSyncStatus !== erpSyncStatus) return false;
         if (capiSyncStatus && w.capiSyncStatus !== capiSyncStatus) return false;
         if (projectName && w.mappedProjectName !== projectName) return false;

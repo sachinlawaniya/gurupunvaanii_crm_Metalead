@@ -19,11 +19,16 @@ import {
 } from "lucide-react";
 import {
   EmptyState,
-  formatLeadStatusLabel,
+  formatLeadStageLabel,
+  LEAD_STAGE_LIST,
+  LEAD_STAGE_META_MAP,
+  LeadStageValue,
   LeadStatusBadge,
   LeadStatusValue,
   PageHeader,
+  resolveDisplayLeadStage,
   SectionCard,
+  stageToMacroStatus,
   SyncStatusBadge,
   SyncStatusValue,
   TableSkeleton,
@@ -75,6 +80,7 @@ interface ErpStatusRule {
   ruleType: ErpRuleType;
   checkAnalysisParam: boolean;
   crmStage: LeadStatusValue;
+  leadStage?: LeadStageValue | null;
   metaQualify: boolean;
   projectQualify: boolean;
   isJunk: boolean;
@@ -94,6 +100,7 @@ interface CapiLeadRow {
   campaignName: string | null;
   platform: string | null;
   status: LeadStatusValue;
+  leadStage?: string | null;
   erpLeadId: string | null;
   erpStatus: string | null;
   erpLeadStage: string | null;
@@ -112,6 +119,7 @@ interface CapiLeadRow {
   ruleMatched: {
     erpStatus: string;
     crmStage: LeadStatusValue;
+    leadStage?: LeadStageValue;
     sendToCapi: boolean;
     capiEventName: string;
   } | null;
@@ -179,7 +187,7 @@ export default function CapiFeedbackDashboardPage() {
   const [newRuleStatus, setNewRuleStatus] = useState("");
   const [newRuleType, setNewRuleType] = useState<ErpRuleType>("ANALYSIS_PARAMETER");
   const [newRuleCheckParam, setNewRuleCheckParam] = useState(false);
-  const [newRuleStage, setNewRuleStage] = useState<LeadStatusValue>("QUALIFIED");
+  const [newRuleStage, setNewRuleStage] = useState<LeadStageValue>("PROJECT_QUALIFIED");
   const [newRuleMetaQualify, setNewRuleMetaQualify] = useState(false);
   const [newRuleProjectQualify, setNewRuleProjectQualify] = useState(true);
   const [newRuleIsJunk, setNewRuleIsJunk] = useState(false);
@@ -274,19 +282,23 @@ export default function CapiFeedbackDashboardPage() {
     }
   };
 
-  const handleManualStageChange = async (leadId: string, nextStage: LeadStatusValue) => {
+  const handleManualStageChange = async (leadId: string, nextStage: LeadStageValue) => {
     if (busyLeadId) return;
     setBusyLeadId(leadId);
     try {
       const res = await fetch(`/api/leads/${leadId}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStage, sendToCapi: false }),
+        body: JSON.stringify({
+          status: stageToMacroStatus(nextStage),
+          leadStage: nextStage,
+          sendToCapi: false,
+        }),
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(json.error ?? "Failed to update stage");
       showToast(
-        `Stage manually set to ${nextStage} (CAPI not sent yet — click Send CAPI when ready).`
+        `Stage manually set to ${formatLeadStageLabel(nextStage)} (CAPI not sent yet — click Send CAPI when ready).`
       );
       await loadDashboard();
     } catch (err) {
@@ -349,10 +361,23 @@ export default function CapiFeedbackDashboardPage() {
     }));
   };
 
+  const deriveRuleStage = (r: ErpStatusRule): LeadStageValue => {
+    if (r.leadStage && r.leadStage in LEAD_STAGE_META_MAP) {
+      return r.leadStage;
+    }
+    if (r.isJunk) return "JUNK";
+    if (r.crmStage === "DISQUALIFIED") return "NOT_INTERESTED";
+    if (r.crmStage === "CONVERTED") return "SITE_VISITED";
+    if (r.metaQualify) return "META_QUALIFIED";
+    if (r.projectQualify || r.crmStage === "QUALIFIED") return "PROJECT_QUALIFIED";
+    return "IN_PROGRESS";
+  };
+
   const normalizeRule = (r: ErpStatusRule): ErpStatusRule => ({
     ...r,
     ruleType: r.ruleType === "STATUS" ? "STATUS" : "ANALYSIS_PARAMETER",
     checkAnalysisParam: Boolean(r.checkAnalysisParam),
+    leadStage: deriveRuleStage(r),
     metaQualify: Boolean(r.metaQualify),
     projectQualify: Boolean(r.projectQualify),
     isJunk: Boolean(r.isJunk),
@@ -391,6 +416,7 @@ export default function CapiFeedbackDashboardPage() {
         Boolean(d.projectQualify) !== Boolean(saved.projectQualify) ||
         Boolean(d.isJunk) !== Boolean(saved.isJunk) ||
         d.crmStage !== saved.crmStage ||
+        deriveRuleStage(d) !== deriveRuleStage(saved) ||
         d.sendToCapi !== saved.sendToCapi ||
         d.capiEventName !== saved.capiEventName ||
         (d.description ?? "") !== (saved.description ?? "")
@@ -478,13 +504,16 @@ export default function CapiFeedbackDashboardPage() {
     const base = ruleDrafts[ruleId] ?? savedBase;
     if (!base) return;
     const previousDraft = { ...base };
-    const isNotInt = base.erpStatus.trim().toLowerCase() === "not interested";
+    const isNotInt = ["not interested", "ni"].includes(
+      base.erpStatus.trim().toLowerCase()
+    );
     const updatedDraft: ErpStatusRule = {
       ...base,
       checkAnalysisParam: nextCheckParam,
       ...(nextCheckParam
         ? {
             crmStage: isNotInt ? "DISQUALIFIED" : "RAW",
+            leadStage: isNotInt ? "NOT_INTERESTED" : "IN_PROGRESS",
             metaQualify: false,
             projectQualify: false,
             isJunk: false,
@@ -561,6 +590,16 @@ export default function CapiFeedbackDashboardPage() {
           ? "QUALIFIED"
           : "RAW";
 
+    const nextLeadStage: LeadStageValue = isJunk
+      ? "JUNK"
+      : projectQualify
+        ? base.leadStage === "BOOKED" || base.leadStage === "SITE_VISITED"
+          ? base.leadStage
+          : "PROJECT_QUALIFIED"
+        : metaQualify
+          ? "META_QUALIFIED"
+          : "IN_PROGRESS";
+
     const nextSendToCapi = isJunk ? false : metaQualify || projectQualify;
 
     const updatedDraft: ErpStatusRule = {
@@ -569,6 +608,7 @@ export default function CapiFeedbackDashboardPage() {
       projectQualify,
       isJunk,
       crmStage: nextStage,
+      leadStage: nextLeadStage,
       sendToCapi: nextSendToCapi,
     };
 
@@ -592,7 +632,7 @@ export default function CapiFeedbackDashboardPage() {
       }
       applySavedRule(json.rule);
       showToast(
-        `Saved "${json.rule.erpStatus}" → Stage ${formatLeadStatusLabel(json.rule.crmStage)}${
+        `Saved "${json.rule.erpStatus}" → Stage ${formatLeadStageLabel(deriveRuleStage(json.rule))}${
           json.rule.sendToCapi ? " • Meta CAPI ON" : " • Meta CAPI OFF"
         }`
       );
@@ -612,8 +652,9 @@ export default function CapiFeedbackDashboardPage() {
     if (!newRuleStatus.trim() || creatingRule) return;
     setCreatingRule(true);
     const isCheckParam = newRuleType === "STATUS" && newRuleCheckParam;
-    const isNotInt =
-      isCheckParam && newRuleStatus.trim().toLowerCase() === "not interested";
+    const isNotInt = ["not interested", "ni"].includes(
+      newRuleStatus.trim().toLowerCase()
+    );
     try {
       const res = await fetch("/api/capi-rules", {
         method: "POST",
@@ -622,7 +663,16 @@ export default function CapiFeedbackDashboardPage() {
           erpStatus: newRuleStatus.trim(),
           ruleType: newRuleType,
           checkAnalysisParam: isCheckParam,
-          crmStage: isCheckParam ? (isNotInt ? "DISQUALIFIED" : "RAW") : newRuleStage,
+          crmStage: isCheckParam
+            ? isNotInt
+              ? "DISQUALIFIED"
+              : "RAW"
+            : stageToMacroStatus(newRuleStage),
+          leadStage: isCheckParam
+            ? isNotInt
+              ? "NOT_INTERESTED"
+              : "IN_PROGRESS"
+            : newRuleStage,
           metaQualify: isCheckParam ? false : newRuleMetaQualify,
           projectQualify: isCheckParam ? false : newRuleProjectQualify,
           isJunk: isCheckParam ? false : newRuleIsJunk,
@@ -1047,30 +1097,25 @@ export default function CapiFeedbackDashboardPage() {
                           <td className="px-3 py-3 text-xs">
                             {lead.erpLeadStage || lead.erpAnalysisParam || lead.erpStatus ? (
                               <div className="space-y-1">
-                                {lead.erpLeadStage && (
+                                {(lead.erpLeadStage || lead.erpStatus) && (
                                   <div>
                                     <span className="text-[10px] font-semibold uppercase text-[#666A6E]">
-                                      Status:{" "}
+                                      ERP Status:{" "}
                                     </span>
                                     <span className="inline-flex rounded-md border border-[#E5E0D5] bg-[#FAF8F3] px-2 py-0.5 font-semibold text-[#2E3133]">
-                                      {lead.erpLeadStage}
+                                      {lead.erpLeadStage ?? lead.erpStatus}
                                     </span>
                                   </div>
                                 )}
                                 {lead.erpAnalysisParam && (
                                   <div>
                                     <span className="text-[10px] font-semibold uppercase text-[#666A6E]">
-                                      Param:{" "}
+                                      AP:{" "}
                                     </span>
                                     <span className="inline-flex rounded-md border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-semibold text-[#B8660C]">
                                       {lead.erpAnalysisParam}
                                     </span>
                                   </div>
-                                )}
-                                {!lead.erpLeadStage && !lead.erpAnalysisParam && lead.erpStatus && (
-                                  <span className="inline-flex rounded-md border border-[#F0CFA3] bg-[#FFF5E8] px-2 py-0.5 font-semibold text-[#B8660C]">
-                                    {lead.erpStatus}
-                                  </span>
                                 )}
                                 {lead.erpStatusUpdatedAt && (
                                   <div className="text-[11px] text-[#666A6E]">
@@ -1112,23 +1157,36 @@ export default function CapiFeedbackDashboardPage() {
                           </td>
                           <td className="px-3 py-3">
                             <div className="flex flex-col gap-1">
-                              <LeadStatusBadge status={lead.status} />
+                              <LeadStatusBadge
+                                status={lead.status}
+                                leadStage={lead.leadStage}
+                                erpStatus={lead.erpStatus}
+                                erpLeadStage={lead.erpLeadStage}
+                                erpAnalysisParam={lead.erpAnalysisParam}
+                              />
                               <select
                                 aria-label={`Manual review stage for ${lead.name ?? lead.leadgenId}`}
                                 disabled={busyLeadId === lead.id}
-                                value={lead.status}
+                                value={resolveDisplayLeadStage({
+                                  status: lead.status,
+                                  leadStage: lead.leadStage,
+                                  erpStatus: lead.erpStatus,
+                                  erpLeadStage: lead.erpLeadStage,
+                                  erpAnalysisParam: lead.erpAnalysisParam,
+                                })}
                                 onChange={(e) =>
                                   void handleManualStageChange(
                                     lead.id,
-                                    e.target.value as LeadStatusValue
+                                    e.target.value as LeadStageValue
                                   )
                                 }
                                 className="rounded border border-[#E5E0D5] bg-white px-2 py-1 text-[11px] font-semibold text-[#2E3133]"
                               >
-                                <option value="RAW">IN PROGRESS</option>
-                                <option value="QUALIFIED">QUALIFIED</option>
-                                <option value="CONVERTED">CONVERTED</option>
-                                <option value="DISQUALIFIED">DISQUALIFIED</option>
+                                {LEAD_STAGE_LIST.map((st) => (
+                                  <option key={st.value} value={st.value}>
+                                    {st.label}
+                                  </option>
+                                ))}
                               </select>
                             </div>
                           </td>
@@ -1222,17 +1280,26 @@ export default function CapiFeedbackDashboardPage() {
                     disabled={newRuleType === "STATUS" && newRuleCheckParam}
                     value={newRuleStage}
                     onChange={(e) => {
-                      const val = e.target.value as LeadStatusValue;
+                      const val = e.target.value as LeadStageValue;
+                      const meta = LEAD_STAGE_META_MAP[val];
                       setNewRuleStage(val);
-                      if (val === "CONVERTED") setNewRuleEvent("Purchase");
-                      else if (val === "QUALIFIED") setNewRuleEvent("QualifiedLead");
+                      setNewRuleEvent(meta.defaultCapiEvent);
+                      setNewRuleCapi(meta.pushToMeta);
+                      setNewRuleMetaQualify(val === "META_QUALIFIED");
+                      setNewRuleProjectQualify(
+                        val === "PROJECT_QUALIFIED" ||
+                          val === "SITE_VISITED" ||
+                          val === "BOOKED"
+                      );
+                      setNewRuleIsJunk(val === "JUNK");
                     }}
                     className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#2E3133] disabled:opacity-50"
                   >
-                    <option value="RAW">IN PROGRESS</option>
-                    <option value="QUALIFIED">QUALIFIED</option>
-                    <option value="CONVERTED">CONVERTED</option>
-                    <option value="DISQUALIFIED">DISQUALIFIED</option>
+                    {LEAD_STAGE_LIST.map((st) => (
+                      <option key={st.value} value={st.value}>
+                        {st.label}
+                      </option>
+                    ))}
                   </select>
                   <input
                     type="text"
@@ -1264,7 +1331,7 @@ export default function CapiFeedbackDashboardPage() {
                               setNewRuleProjectQualify(false);
                               setNewRuleIsJunk(false);
                               setNewRuleCapi(false);
-                              setNewRuleStage("RAW");
+                              setNewRuleStage("IN_PROGRESS");
                             }
                           }}
                           className="accent-[#D97D16]"
@@ -1283,10 +1350,10 @@ export default function CapiFeedbackDashboardPage() {
                           if (v) {
                             setNewRuleProjectQualify(false);
                             setNewRuleIsJunk(false);
-                            setNewRuleStage("QUALIFIED");
+                            setNewRuleStage("META_QUALIFIED");
                             setNewRuleCapi(true);
                           } else if (!newRuleProjectQualify && !newRuleIsJunk) {
-                            setNewRuleStage("RAW");
+                            setNewRuleStage("IN_PROGRESS");
                             setNewRuleCapi(false);
                           }
                         }}
@@ -1305,10 +1372,10 @@ export default function CapiFeedbackDashboardPage() {
                           if (v) {
                             setNewRuleMetaQualify(false);
                             setNewRuleIsJunk(false);
-                            setNewRuleStage("QUALIFIED");
+                            setNewRuleStage("PROJECT_QUALIFIED");
                             setNewRuleCapi(true);
                           } else if (!newRuleMetaQualify && !newRuleIsJunk) {
-                            setNewRuleStage("RAW");
+                            setNewRuleStage("IN_PROGRESS");
                             setNewRuleCapi(false);
                           }
                         }}
@@ -1327,10 +1394,10 @@ export default function CapiFeedbackDashboardPage() {
                           if (v) {
                             setNewRuleMetaQualify(false);
                             setNewRuleProjectQualify(false);
-                            setNewRuleStage("DISQUALIFIED");
+                            setNewRuleStage("JUNK");
                             setNewRuleCapi(false);
                           } else if (!newRuleMetaQualify && !newRuleProjectQualify) {
-                            setNewRuleStage("RAW");
+                            setNewRuleStage("IN_PROGRESS");
                           }
                         }}
                         className="accent-[#E11D48]"
@@ -1595,31 +1662,36 @@ export default function CapiFeedbackDashboardPage() {
                               {delegatesToParam ? (
                                 <span className="inline-flex rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-2.5 py-1 text-[11px] font-semibold text-[#B8660C]">
                                   {isNotIntFallback
-                                    ? "Param -> else Not Interested"
-                                    : "Param -> else IN PROCESS"}
+                                    ? "Param -> else Not Interested (NI)"
+                                    : "Param -> else In Progress"}
                                 </span>
                               ) : (
                               <select
                                 aria-label={`Stage for ${rule.erpStatus}`}
-                                value={draft.crmStage}
+                                value={deriveRuleStage(draft)}
                                 onChange={(e) => {
-                                  const st = e.target.value as LeadStatusValue;
+                                  const nextLs = e.target.value as LeadStageValue;
+                                  const meta = LEAD_STAGE_META_MAP[nextLs];
                                   updateRuleDraft(rule.id, {
-                                    crmStage: st,
-                                    capiEventName:
-                                      st === "CONVERTED" ? "Purchase" : "QualifiedLead",
-                                    sendToCapi:
-                                      st === "QUALIFIED" || st === "CONVERTED"
-                                        ? draft.sendToCapi
-                                        : false,
+                                    leadStage: nextLs,
+                                    crmStage: meta.macroStatus,
+                                    capiEventName: meta.defaultCapiEvent,
+                                    sendToCapi: meta.pushToMeta,
+                                    metaQualify: nextLs === "META_QUALIFIED",
+                                    projectQualify:
+                                      nextLs === "PROJECT_QUALIFIED" ||
+                                      nextLs === "SITE_VISITED" ||
+                                      nextLs === "BOOKED",
+                                    isJunk: nextLs === "JUNK",
                                   });
                                 }}
                                 className="rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 font-semibold text-[#2E3133]"
                               >
-                                <option value="RAW">IN PROGRESS</option>
-                                <option value="QUALIFIED">QUALIFIED</option>
-                                <option value="CONVERTED">CONVERTED</option>
-                                <option value="DISQUALIFIED">DISQUALIFIED</option>
+                                {LEAD_STAGE_LIST.map((st) => (
+                                  <option key={st.value} value={st.value}>
+                                    {st.label}
+                                  </option>
+                                ))}
                               </select>
                               )}
                             </td>
@@ -2101,13 +2173,13 @@ Keyed URL    : ${webhookUrl}?key=<ERP_RETURN_WEBHOOK_SECRET>`}
                   </strong>{" "}
                   (Stage:{" "}
                   <span className="font-semibold text-[#2E3133]">
-                    {formatLeadStatusLabel(confirmDeleteRule.crmStage)}
+                    {formatLeadStageLabel(deriveRuleStage(confirmDeleteRule))}
                   </span>
                   {confirmDeleteRule.sendToCapi ? " • Meta CAPI ON" : " • Meta CAPI OFF"})?
                 </p>
                 <p className="mt-2 rounded-lg border border-[#F0CFA3] bg-[#FFF5E8] px-3 py-2 text-[11px] text-[#7A4409]">
                   Agar future me StrategicERP se yahi status dubara aayega, toh wo auto-discover
-                  hokar IN PROGRESS (CAPI OFF) se add ho jayega.
+                  hokar In Progress (CAPI OFF) se add ho jayega.
                 </p>
               </div>
             </div>

@@ -13,11 +13,14 @@ import {
 } from "lucide-react";
 import {
   EmptyState,
-  formatLeadStatusLabel,
+  formatLeadStageLabel,
+  LEAD_STAGE_LIST,
+  LeadStageValue,
   LeadStatusBadge,
   LeadStatusValue,
   PageHeader,
   SectionCard,
+  stageToMacroStatus,
   SyncStatusBadge,
   SyncStatusValue,
   TableSkeleton,
@@ -60,6 +63,7 @@ interface LeadRecord {
   customFields: Record<string, string> | null;
   rawFieldData: Array<{ name: string; values: string[] }>;
   status: LeadStatusValue;
+  leadStage?: string | null;
   erpLeadId: string | null;
   erpStatus?: string | null;
   erpLeadStage?: string | null;
@@ -604,14 +608,17 @@ export function LeadDashboardView() {
     }
   };
 
-  const handleUpdateStatus = async (leadId: string, status: LeadStatusValue) => {
+  const handleUpdateStatus = async (leadId: string, nextStage: LeadStageValue) => {
     if (busyId) return;
     setBusyId(leadId);
     try {
       const res = await fetch(`/api/leads/${leadId}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status: stageToMacroStatus(nextStage),
+          leadStage: nextStage,
+        }),
       });
       const json = (await res.json()) as {
         capiDelivered?: boolean;
@@ -620,7 +627,7 @@ export function LeadDashboardView() {
         error?: string;
       };
       if (!res.ok) throw new Error(json.error ?? "Status update failed");
-      const displayStatus = formatLeadStatusLabel(status);
+      const displayStatus = formatLeadStageLabel(nextStage);
       showToast(
         json.capiDelivered
           ? `Lead marked ${displayStatus} and synced to Meta CAPI.`
@@ -1235,10 +1242,11 @@ export function LeadDashboardView() {
               className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs font-semibold text-[#2E3133]"
             >
               <option value="">All Statuses</option>
-              <option value="RAW">IN PROGRESS</option>
-              <option value="QUALIFIED">QUALIFIED</option>
-              <option value="CONVERTED">CONVERTED</option>
-              <option value="DISQUALIFIED">DISQUALIFIED</option>
+              {LEAD_STAGE_LIST.map((st) => (
+                <option key={st.value} value={st.value}>
+                  {st.label}
+                </option>
+              ))}
             </select>
 
             <select
@@ -1515,13 +1523,27 @@ export function LeadDashboardView() {
                       )}
                     </td>
                     <td className="px-2.5 py-2.5">
-                      <LeadStatusBadge status={lead.status} />
-                      {(lead.erpAnalysisParam || lead.erpStatus) && (
+                      <LeadStatusBadge
+                        status={lead.status}
+                        leadStage={lead.leadStage}
+                        erpStatus={lead.erpStatus}
+                        erpLeadStage={lead.erpLeadStage}
+                        erpAnalysisParam={lead.erpAnalysisParam}
+                      />
+                      {(lead.erpLeadStage || lead.erpStatus) && (
                         <div
-                          className="mt-1 max-w-[120px] truncate text-[11px] font-medium text-[#666A6E]"
-                          title={lead.erpStatus ?? lead.erpAnalysisParam ?? undefined}
+                          className="mt-1 max-w-[135px] truncate text-[11px] font-medium text-[#2E3133]"
+                          title={`ERP Status: ${lead.erpLeadStage ?? lead.erpStatus}`}
                         >
-                          {lead.erpAnalysisParam ?? lead.erpStatus}
+                          ERP: {lead.erpLeadStage ?? lead.erpStatus}
+                        </div>
+                      )}
+                      {lead.erpAnalysisParam && (
+                        <div
+                          className="max-w-[135px] truncate text-[10px] text-[#666A6E]"
+                          title={`AP: ${lead.erpAnalysisParam}`}
+                        >
+                          AP: {lead.erpAnalysisParam}
                         </div>
                       )}
                     </td>
@@ -1596,7 +1618,7 @@ export function LeadDashboardView() {
                               <button
                                 type="button"
                                 disabled={busyId === lead.id}
-                                onClick={() => void handleUpdateStatus(lead.id, "QUALIFIED")}
+                                onClick={() => void handleUpdateStatus(lead.id, "PROJECT_QUALIFIED")}
                                 className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg bg-[#D97D16] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
                               >
                                 <Sparkles className="h-3 w-3" />
@@ -1607,10 +1629,10 @@ export function LeadDashboardView() {
                               <button
                                 type="button"
                                 disabled={busyId === lead.id}
-                                onClick={() => void handleUpdateStatus(lead.id, "CONVERTED")}
+                                onClick={() => void handleUpdateStatus(lead.id, "BOOKED")}
                                 className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg bg-[#059669] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
                               >
-                                Convert
+                                Booked
                               </button>
                             )}
                             {(lead.erpSyncStatus === "FAILED" ||
@@ -1681,7 +1703,13 @@ export function LeadDashboardView() {
                     <h3 className="text-lg font-bold text-[#2E3133]">
                       {selectedLead.name ?? "Lead Details"}
                     </h3>
-                    <LeadStatusBadge status={selectedLead.status} />
+                    <LeadStatusBadge
+                      status={selectedLead.status}
+                      leadStage={selectedLead.leadStage}
+                      erpStatus={selectedLead.erpStatus}
+                      erpLeadStage={selectedLead.erpLeadStage}
+                      erpAnalysisParam={selectedLead.erpAnalysisParam}
+                    />
                   </div>
                   <p className="font-mono text-xs text-[#666A6E]">ID: {selectedLead.leadgenId}</p>
                 </div>
@@ -1718,27 +1746,51 @@ export function LeadDashboardView() {
                   <button
                     type="button"
                     disabled={busyId === selectedLead.id}
-                    onClick={() => void handleUpdateStatus(selectedLead.id, "QUALIFIED")}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "PROJECT_QUALIFIED")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97D16] px-3 py-2 text-xs font-semibold text-white hover:bg-[#B8660C] disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    Mark Qualified
+                    Project Qualified
                   </button>
                   <button
                     type="button"
                     disabled={busyId === selectedLead.id}
-                    onClick={() => void handleUpdateStatus(selectedLead.id, "CONVERTED")}
-                    className="rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "META_QUALIFIED")}
+                    className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50"
                   >
-                    Mark Converted
+                    Meta Qualified
                   </button>
                   <button
                     type="button"
                     disabled={busyId === selectedLead.id}
-                    onClick={() => void handleUpdateStatus(selectedLead.id, "DISQUALIFIED")}
-                    className="rounded-lg border border-[#E5E0D5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E3133] hover:bg-[#F9F8F6] disabled:opacity-50"
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "SITE_VISITED")}
+                    className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-100 disabled:opacity-50"
                   >
-                    Disqualify
+                    Site Visited
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === selectedLead.id}
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "BOOKED")}
+                    className="rounded-lg bg-[#059669] px-3 py-2 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
+                  >
+                    Booked
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === selectedLead.id}
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "NOT_INTERESTED")}
+                    className="rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-semibold text-[#666A6E] hover:bg-[#F9F8F6] disabled:opacity-50"
+                  >
+                    Not Interested
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === selectedLead.id}
+                    onClick={() => void handleUpdateStatus(selectedLead.id, "JUNK")}
+                    className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[#E11D48] hover:bg-[#FFE4E6] disabled:opacity-50"
+                  >
+                    Junk
                   </button>
                   {(selectedLead.erpSyncStatus !== "SYNCED" ||
                     selectedLead.capiSyncStatus === "FAILED" ||

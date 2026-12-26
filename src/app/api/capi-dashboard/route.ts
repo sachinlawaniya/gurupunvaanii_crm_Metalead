@@ -83,6 +83,7 @@ export async function GET(request: NextRequest) {
           campaignName: true,
           platform: true,
           status: true,
+          leadStage: true,
           erpLeadId: true,
           erpStatus: true,
           erpLeadStage: true,
@@ -149,6 +150,7 @@ export async function GET(request: NextRequest) {
             erpStatus: rule.erpStatus,
             ruleType: rule.ruleType,
             crmStage: rule.crmStage,
+            leadStage: rule.leadStage,
             sendToCapi: rule.sendToCapi,
             capiEventName: rule.capiEventName,
           }
